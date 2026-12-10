@@ -85,6 +85,30 @@ pub fn build_router(state: AppState) -> Router {
             "/accessories/{id}",
             put(routes::accessories::update).delete(routes::accessories::delete),
         )
+        .route(
+            "/floors",
+            get(routes::floors::list).post(routes::floors::create),
+        )
+        .route(
+            "/floors/{id}",
+            get(routes::floors::get)
+                .put(routes::floors::update)
+                .delete(routes::floors::delete),
+        )
+        .route(
+            "/floors/{id}/background",
+            post(routes::floors::upload_background).delete(routes::floors::delete_background),
+        )
+        .route("/floors/{id}/rooms", post(routes::rooms::create))
+        .route(
+            "/rooms/{id}",
+            put(routes::rooms::update).delete(routes::rooms::delete),
+        )
+        .route("/floors/{id}/fixtures", post(routes::fixtures::create))
+        .route(
+            "/fixtures/{id}",
+            put(routes::fixtures::update).delete(routes::fixtures::delete),
+        )
         .route("/uploads/{filename}", get(routes::uploads::serve))
         .layer(middleware::from_fn(csrf_middleware));
 

@@ -16,9 +16,20 @@ import { BreakerEditorModal } from './BreakerEditorModal';
 import { PanelBoard } from './PanelBoard';
 import { PanelEditorModal } from './PanelEditorModal';
 
-export function PanelsView() {
+interface PanelsViewProps {
+  initialPanelId?: string | null;
+  initialSelectedBreakerId?: string | null;
+}
+
+export function PanelsView({
+  initialPanelId = null,
+  initialSelectedBreakerId = null,
+}: PanelsViewProps = {}) {
   const [panels, setPanels] = useState<PanelSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialPanelId);
+  const [highlightedBreakerId, setHighlightedBreakerId] = useState<string | null>(
+    initialSelectedBreakerId
+  );
   const [detail, setDetail] = useState<PanelDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -58,8 +69,9 @@ export function PanelsView() {
   }, []);
 
   useEffect(() => {
-    refreshAll();
-  }, [refreshAll]);
+    refreshAll(initialPanelId);
+    setHighlightedBreakerId(initialSelectedBreakerId);
+  }, [refreshAll, initialPanelId, initialSelectedBreakerId]);
 
   async function selectPanel(id: string) {
     setSelectedId(id);
@@ -226,6 +238,7 @@ export function PanelsView() {
             <PanelBoard
               panel={detail}
               warnings={detail.warnings}
+              selectedBreakerId={highlightedBreakerId}
               generatorOnlyFilter={generatorOnly}
               onSelectBreaker={(breaker) =>
                 setBreakerModalState({

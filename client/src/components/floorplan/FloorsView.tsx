@@ -1,0 +1,618 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowUpRight,
+  Flame,
+  Grid,
+  Layers,
+  Lock,
+  MapPin,
+  MousePointer,
+  Palette,
+  Pentagon,
+  Plus,
+  Settings2,
+  Square,
+  Unlock,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  createRoom,
+  getFloor,
+  listFloors,
+  updateFixture,
+  updateRoom,
+} from '../../api/floors';
+import { ApiError } from '../../api/client';
+import {
+  FIXTURE_TYPE_META,
+  Fixture,
+  FloorDetail,
+  FloorSummary,
+  Point2D,
+  Room,
+} from '../../types/floor';
+import { getUpstreamGfciChain, polygonBounds } from '../../utils/floorGeometry';
+import { FixtureEditorModal } from './FixtureEditorModal';
+import { FloorCanvas, FloorToolMode } from './FloorCanvas';
+import { FloorEditorModal } from './FloorEditorModal';
+import { RoomEditorModal } from './RoomEditorModal';
+
+interface FloorsViewProps {
+  onOpenPanel?: (panelId: string, breakerId?: string | null) => void;
+}
+
+export function FloorsView({ onOpenPanel }: FloorsViewProps) {
+  const [floors, setFloors] = useState<FloorSummary[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<FloorDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [toolMode, setToolMode] = useState<FloorToolMode>('select');
+  const [readOnly, setReadOnly] = useState(false);
+  const [showGrid, setShowGrid] = useState(true);
+  const [movePinsWithRoom, setMovePinsWithRoom] = useState(true);
+  const [colorByCircuit, setColorByCircuit] = useState(true);
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const [generatorOnly, setGeneratorOnly] = useState(false);
+  const [zoom, setZoom] = useState(1);
+
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [selectedFixtureId, setSelectedFixtureId] = useState<string | null>(null);
+
+  const [showFloorModal, setShowFloorModal] = useState<'create' | 'edit' | null>(null);
+  const [editingRoom, setEditingRoom] = useState<Room | null>(null);
+  const [fixtureModal, setFixtureModal] = useState<{
+    fixture: Fixture | null;
+    pos: { x: number; y: number };
+  } | null>(null);
+
+  const refreshAll = useCallback(async (preferId?: string | null) => {
+    try {
+      setError(null);
+      const list = await listFloors();
+      setFloors(list);
+
+      const targetId =
+        preferId && list.some((f) => f.id === preferId)
+          ? preferId
+          : list[0]?.id ?? null;
+      setSelectedId(targetId);
+
+      if (targetId) {
+        const d = await getFloor(targetId);
+        setDetail(d);
+      } else {
+        setDetail(null);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to load floors.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
+
+  async function selectFloor(id: string) {
+    setSelectedId(id);
+    setSelectedRoomId(null);
+    setSelectedFixtureId(null);
+    try {
+      const d = await getFloor(id);
+      setDetail(d);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to load floor.');
+    }
+  }
+
+  async function handleCreateRectRoom(rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) {
+    if (!detail) return;
+    const count = detail.rooms.length + 1;
+    try {
+      const created = await createRoom(detail.id, {
+        name: `Room ${count}`,
+        ...rect,
+        points: null,
+        color: '#334155',
+        notes: '',
+      });
+      setToolMode('select');
+      await refreshAll(detail.id);
+      setSelectedRoomId(created.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to create room.');
+    }
+  }
+
+  async function handleCreatePolygonRoom(points: Point2D[]) {
+    if (!detail) return;
+    const count = detail.rooms.length + 1;
+    const bounds = polygonBounds(points);
+    try {
+      const created = await createRoom(detail.id, {
+        name: `Room ${count}`,
+        ...bounds,
+        points,
+        color: '#334155',
+        notes: '',
+      });
+      setToolMode('select');
+      await refreshAll(detail.id);
+      setSelectedRoomId(created.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to create polygon room.');
+    }
+  }
+
+  async function handleMoveResizeRoom(
+    room: Room,
+    next: { x: number; y: number; width: number; height: number; points: Point2D[] | null }
+  ) {
+    if (!detail) return;
+    try {
+      await updateRoom(room.id, {
+        name: room.name,
+        ...next,
+        color: room.color,
+        notes: room.notes,
+        translate_fixtures: movePinsWithRoom,
+      });
+      await refreshAll(detail.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to update room.');
+    }
+  }
+
+  async function handleMoveFixture(fixture: Fixture, x: number, y: number) {
+    if (!detail) return;
+    try {
+      await updateFixture(fixture.id, {
+        room_id: fixture.room_id,
+        breaker_id: fixture.breaker_id,
+        protected_by_fixture_id: fixture.protected_by_fixture_id,
+        linked_panel_id: fixture.linked_panel_id,
+        name: fixture.name,
+        fixture_type: fixture.fixture_type,
+        x,
+        y,
+        notes: fixture.notes,
+        auto_resolve_room: true,
+      });
+      await refreshAll(detail.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to move fixture.');
+    }
+  }
+
+  const selectedFixture =
+    detail?.fixtures.find((f) => f.id === selectedFixtureId) ?? null;
+  const selectedRoom =
+    detail?.rooms.find((r) => r.id === selectedRoomId) ?? null;
+  const gfciChain =
+    selectedFixture && detail
+      ? getUpstreamGfciChain(selectedFixture, detail.fixtures)
+      : [];
+  const totalUnassigned =
+    detail?.fixtures.filter(
+      (f) => f.breaker_id === null && f.fixture_type !== 'panel_location'
+    ).length ?? 0;
+
+  if (loading) {
+    return (
+      <div className="py-12 text-center text-sm text-slate-400">
+        Loading floor plans...
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Floor Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {floors.map((f) => {
+            const active = f.id === selectedId;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => selectFloor(f.id)}
+                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                  active
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>{f.name}</span>
+                {f.unassigned_fixture_count > 0 && (
+                  <span
+                    className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-500"
+                    title="Unassigned fixtures"
+                  >
+                    {f.unassigned_fixture_count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setShowFloorModal('create')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Floor
+          </button>
+        </div>
+
+        {detail && (
+          <button
+            type="button"
+            onClick={() => setShowFloorModal('edit')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            Floor Settings / Image
+          </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-500">
+          {error}
+        </div>
+      )}
+
+      {!detail ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900">
+          <Layers className="mx-auto mb-3 h-10 w-10 text-amber-500/80" />
+          <h2 className="text-base font-semibold mb-1">No Floors Created Yet</h2>
+          <p className="mx-auto mb-5 max-w-md text-xs text-slate-500 dark:text-slate-400">
+            Add your Basement, 1st Floor, or Garage to draw rooms, optionally upload a blueprint image, and map every outlet, light, and panel location.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowFloorModal('create')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+          >
+            <Plus className="h-4 w-4" />
+            Create First Floor
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* Canvas Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { mode: 'select', label: 'Select', icon: MousePointer },
+                  { mode: 'draw_room', label: 'Draw Room', icon: Square },
+                  { mode: 'draw_polygon', label: 'L/Poly Room', icon: Pentagon },
+                  { mode: 'place_pin', label: 'Place Pin', icon: MapPin },
+                ] as const
+              ).map((tool) => {
+                const Icon = tool.icon;
+                const active = toolMode === tool.mode;
+                return (
+                  <button
+                    key={tool.mode}
+                    type="button"
+                    disabled={readOnly && tool.mode !== 'select'}
+                    onClick={() => setToolMode(tool.mode)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+                      active
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {tool.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setReadOnly((r) => !r);
+                  setToolMode('select');
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  readOnly
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
+                title="Lock layout to prevent accidental drags (ideal on mobile)"
+              >
+                {readOnly ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                {readOnly ? 'Locked' : 'Unlocked'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMovePinsWithRoom((v) => !v)}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  movePinsWithRoom
+                    ? 'border-sky-500/50 bg-sky-500/10 text-sky-600 dark:text-sky-300'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                }`}
+                title="Move contained fixture pins when dragging a room"
+              >
+                Sync Pins
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowGrid((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs ${
+                  showGrid
+                    ? 'border-slate-400 bg-slate-100 dark:border-slate-600 dark:bg-slate-800'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
+                title="Toggle 20px snap grid"
+              >
+                <Grid className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setColorByCircuit((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  colorByCircuit
+                    ? 'border-indigo-500/50 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <Palette className="h-3.5 w-3.5" />
+                By Circuit
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setUnassignedOnly((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  unassignedOnly
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                Unassigned
+                <span className="rounded-full bg-amber-500/20 px-1.5 text-[10px] font-bold">
+                  {totalUnassigned}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setGeneratorOnly((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  generatorOnly
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                Gen
+              </button>
+
+              <div className="flex items-center gap-1 rounded-lg border border-slate-300 px-1.5 py-1 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+                  className="p-0.5 hover:text-amber-500"
+                  aria-label="Zoom out"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <span className="w-10 text-center text-[11px] font-mono">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(2.0, Number((z + 0.15).toFixed(2))))}
+                  className="p-0.5 hover:text-amber-500"
+                  aria-label="Zoom in"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <FloorCanvas
+            floor={detail}
+            toolMode={toolMode}
+            readOnly={readOnly}
+            showGrid={showGrid}
+            colorByCircuit={colorByCircuit}
+            unassignedOnly={unassignedOnly}
+            generatorOnly={generatorOnly}
+            zoom={zoom}
+            selectedRoomId={selectedRoomId}
+            selectedFixtureId={selectedFixtureId}
+            onSelectRoom={(r) => setSelectedRoomId(r?.id ?? null)}
+            onEditRoom={setEditingRoom}
+            onSelectFixture={(f) => setSelectedFixtureId(f?.id ?? null)}
+            onEditFixture={(f) =>
+              setFixtureModal({ fixture: f, pos: { x: f.x, y: f.y } })
+            }
+            onCreateRectRoom={handleCreateRectRoom}
+            onCreatePolygonRoom={handleCreatePolygonRoom}
+            onMoveResizeRoom={handleMoveResizeRoom}
+            onPlacePin={(x, y) => {
+              setToolMode('select');
+              setFixtureModal({ fixture: null, pos: { x, y } });
+            }}
+            onMoveFixture={handleMoveFixture}
+          />
+
+          {/* Selection Inspector Bar */}
+          {selectedFixture && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold">{selectedFixture.name}</span>
+                  <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[11px] font-medium dark:bg-slate-800">
+                    {FIXTURE_TYPE_META[selectedFixture.fixture_type].label}
+                  </span>
+                  {selectedFixture.room_name && (
+                    <span className="text-xs text-slate-500">
+                      Room: {selectedFixture.room_name}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  {selectedFixture.breaker_id ? (
+                    <span>
+                      Fed by <strong>{selectedFixture.panel_name}</strong> · Breaker #
+                      {selectedFixture.breaker_slots_summary} (
+                      {selectedFixture.breaker_label || 'Unnamed'})
+                    </span>
+                  ) : selectedFixture.fixture_type !== 'panel_location' ? (
+                    <span className="text-amber-500 font-medium">
+                      Unassigned — double-click pin to link to a breaker
+                    </span>
+                  ) : null}
+
+                  {gfciChain.length > 0 && (
+                    <span className="text-cyan-500 font-medium">
+                      → Protected by{' '}
+                      {gfciChain.map((g) => g.name).join(' → ')}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {selectedFixture.linked_panel_id && onOpenPanel && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPanel(selectedFixture.linked_panel_id!)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-400 hover:bg-indigo-500/25"
+                  >
+                    Open {selectedFixture.linked_panel_name || 'Panel'}
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {selectedFixture.panel_id && onOpenPanel && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenPanel(selectedFixture.panel_id!, selectedFixture.breaker_id)
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-500 hover:bg-amber-500/25"
+                  >
+                    Inspect Breaker
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFixtureModal({
+                      fixture: selectedFixture,
+                      pos: { x: selectedFixture.x, y: selectedFixture.y },
+                    })
+                  }
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
+                >
+                  Edit Pin
+                </button>
+              </div>
+            </div>
+          )}
+
+          {selectedRoom && !selectedFixture && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <div>
+                <div className="text-sm font-semibold">{selectedRoom.name}</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {selectedRoom.points
+                    ? `Polygon (${selectedRoom.points.length} vertices)`
+                    : `${Math.round(selectedRoom.width)} × ${Math.round(selectedRoom.height)} px`}{' '}
+                  ·{' '}
+                  {
+                    detail.fixtures.filter((f) => f.room_id === selectedRoom.id)
+                      .length
+                  }{' '}
+                  fixtures
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRoom(selectedRoom)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
+              >
+                Edit Room
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {showFloorModal && (
+        <FloorEditorModal
+          floor={showFloorModal === 'edit' ? detail : null}
+          onSaved={(saved) => {
+            setShowFloorModal(null);
+            refreshAll(saved.id);
+          }}
+          onDeleted={() => {
+            setShowFloorModal(null);
+            refreshAll(null);
+          }}
+          onClose={() => setShowFloorModal(null)}
+        />
+      )}
+
+      {editingRoom && detail && (
+        <RoomEditorModal
+          room={editingRoom}
+          onSaved={() => {
+            setEditingRoom(null);
+            refreshAll(detail.id);
+          }}
+          onDeleted={() => {
+            setEditingRoom(null);
+            setSelectedRoomId(null);
+            refreshAll(detail.id);
+          }}
+          onClose={() => setEditingRoom(null)}
+        />
+      )}
+
+      {fixtureModal && detail && (
+        <FixtureEditorModal
+          floor={detail}
+          fixture={fixtureModal.fixture}
+          initialPos={fixtureModal.pos}
+          onSaved={() => {
+            setFixtureModal(null);
+            refreshAll(detail.id);
+          }}
+          onDeleted={() => {
+            setFixtureModal(null);
+            setSelectedFixtureId(null);
+            refreshAll(detail.id);
+          }}
+          onClose={() => setFixtureModal(null)}
+        />
+      )}
+    </div>
+  );
+}

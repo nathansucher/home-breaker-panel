@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { getHealth, HealthStatus, logout } from '../../api/auth';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
+import { FloorsView } from '../floorplan/FloorsView';
 import { PanelsView } from '../panel/PanelsView';
 
 type TabKey = 'panels' | 'floors' | 'upgrades' | 'search';
@@ -24,6 +25,10 @@ interface AppShellProps {
 
 export function AppShell({ username, onLoggedOut }: AppShellProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('panels');
+  const [jumpTarget, setJumpTarget] = useState<{
+    panelId: string;
+    breakerId: string | null;
+  } | null>(null);
   const [darkMode, setDarkMode] = useState(true);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [health, setHealth] = useState<HealthStatus | null>(null);
@@ -129,17 +134,29 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6">
-        {activeTab === 'panels' && <PanelsView />}
+        {activeTab === 'panels' && (
+          <PanelsView
+            initialPanelId={jumpTarget?.panelId ?? null}
+            initialSelectedBreakerId={jumpTarget?.breakerId ?? null}
+          />
+        )}
 
-        {activeTab !== 'panels' && (
+        {activeTab === 'floors' && (
+          <FloorsView
+            onOpenPanel={(panelId, breakerId = null) => {
+              setJumpTarget({ panelId, breakerId });
+              setActiveTab('panels');
+            }}
+          />
+        )}
+
+        {(activeTab === 'upgrades' || activeTab === 'search') && (
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center gap-3 mb-2">
               <Wrench className="h-5 w-5 text-amber-500" />
               <h1 className="text-lg font-semibold capitalize">{activeTab} — Coming Next</h1>
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              {activeTab === 'floors' &&
-                'Phase 3 will add the interactive SVG Floor Plan Canvas, room builder, image underlay, fixture pins, and downstream GFCI chains.'}
               {activeTab === 'search' &&
                 'Phase 4 will add global Cmd/Ctrl+K search, bidirectional Split-View tracing, print-ready panel directories, and .zip backups.'}
               {activeTab === 'upgrades' &&
