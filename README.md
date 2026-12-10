@@ -13,10 +13,10 @@ Self-hosted residential circuit breaker & house floor plan tracker running in a 
 ## Quick Start (Docker Compose)
 
 1. Review `docker-compose.yml` (optionally set `APP_USERNAME` and `APP_PASSWORD` for initial headless setup, or configure your login on first visit in the browser).
-2. Build and start the container:
+2. Start the container (pulls the prebuilt GHCR image, or add `--build` to build locally):
 
    ```bash
-   docker compose up -d --build
+   docker compose up -d
    ```
 
 3. Open `http://localhost:8080`.

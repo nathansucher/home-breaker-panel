@@ -2,8 +2,8 @@
 FROM node:25-alpine AS client-builder
 WORKDIR /app/client
 
-COPY client/package.json client/package-lock.json* ./
-RUN npm install --no-audit --no-fund
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
 COPY client/ ./
 RUN npm run build
@@ -23,7 +23,7 @@ COPY --from=planner /app/server/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
 
 COPY server/ ./
-RUN cargo build --release --bin home-breaker-panel
+RUN cargo build --release --locked --bin home-breaker-panel
 
 # Stage 4: Minimal non-root runtime image
 FROM debian:bookworm-slim AS runtime

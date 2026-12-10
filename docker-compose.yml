@@ -1,5 +1,6 @@
 services:
   home-breaker-panel:
+    image: ghcr.io/nathansucher/home-breaker-panel:1
     build:
       context: .
       dockerfile: Dockerfile
