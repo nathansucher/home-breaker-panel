@@ -958,7 +958,7 @@ mod tests {
             }],
         );
 
-        assert!(validate_breaker_placement(&panel, &quad_inner, &[quad_outer_a.clone()], None).is_ok());
+        assert!(validate_breaker_placement(&panel, &quad_inner, std::slice::from_ref(&quad_outer_a), None).is_ok());
         assert!(
             validate_breaker_placement(
                 &panel,
