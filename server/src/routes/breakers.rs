@@ -4,7 +4,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use serde::Serialize;
 use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
@@ -13,6 +12,7 @@ use crate::domain::slot_validation::{validate_breaker_placement, BreakerPlacemen
 use crate::error::AppError;
 use crate::models::panel::{BreakerDto, BreakerRow, UpsertBreakerPayload};
 use crate::routes::panels::{fetch_panel_breakers, fetch_panel_row};
+use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
 
 #[derive(Debug, FromRow)]
@@ -24,11 +24,6 @@ struct TargetPanelStatusRow {
 #[derive(Debug, FromRow)]
 struct TargetEdgeRow {
     target_panel_id: String,
-}
-
-#[derive(Serialize)]
-pub struct OkResponse {
-    pub ok: bool,
 }
 
 pub async fn create(
@@ -50,7 +45,7 @@ pub async fn create(
         .map(BreakerDto::to_placement_input)
         .collect();
 
-    let target_panel_id = normalize_target_panel_id(payload.target_panel_id.as_deref());
+    let target_panel_id = normalize_opt(payload.target_panel_id.as_deref());
     if let Some(ref tid) = target_panel_id {
         validate_subpanel_link(&state.pool, &panel.id, &panel.status, tid).await?;
     }
@@ -81,11 +76,11 @@ pub async fn create(
     .bind(&breaker_id)
     .bind(&panel.id)
     .bind(&payload.bus_section)
-    .bind(normalize_opt_str(payload.handle_tie_group.as_deref()))
+    .bind(normalize_opt(payload.handle_tie_group.as_deref()))
     .bind(payload.poles)
     .bind(payload.amperage)
-    .bind(normalize_opt_str(payload.circuit_voltage.as_deref()))
-    .bind(normalize_opt_str(payload.wire_gauge.as_deref()))
+    .bind(normalize_opt(payload.circuit_voltage.as_deref()))
+    .bind(normalize_opt(payload.wire_gauge.as_deref()))
     .bind(&payload.conductor_material)
     .bind(&payload.is_grounded)
     .bind(if payload.is_generator_backed { 1i64 } else { 0i64 })
@@ -162,7 +157,7 @@ pub async fn update(
         .map(BreakerDto::to_placement_input)
         .collect();
 
-    let target_panel_id = normalize_target_panel_id(payload.target_panel_id.as_deref());
+    let target_panel_id = normalize_opt(payload.target_panel_id.as_deref());
     if let Some(ref tid) = target_panel_id {
         validate_subpanel_link(&state.pool, &panel.id, &panel.status, tid).await?;
     }
@@ -189,11 +184,11 @@ pub async fn update(
         "#,
     )
     .bind(&payload.bus_section)
-    .bind(normalize_opt_str(payload.handle_tie_group.as_deref()))
+    .bind(normalize_opt(payload.handle_tie_group.as_deref()))
     .bind(payload.poles)
     .bind(payload.amperage)
-    .bind(normalize_opt_str(payload.circuit_voltage.as_deref()))
-    .bind(normalize_opt_str(payload.wire_gauge.as_deref()))
+    .bind(normalize_opt(payload.circuit_voltage.as_deref()))
+    .bind(normalize_opt(payload.wire_gauge.as_deref()))
     .bind(&payload.conductor_material)
     .bind(&payload.is_grounded)
     .bind(if payload.is_generator_backed { 1i64 } else { 0i64 })
@@ -276,25 +271,15 @@ pub async fn delete(
     Ok(Json(OkResponse { ok: true }))
 }
 
-fn normalize_opt_str(val: Option<&str>) -> Option<String> {
-    val.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-}
-
-fn normalize_target_panel_id(val: Option<&str>) -> Option<String> {
-    normalize_opt_str(val)
-}
-
 fn payload_to_input(id: Option<String>, payload: &UpsertBreakerPayload) -> BreakerPlacementInput {
     BreakerPlacementInput {
         id,
         bus_section: payload.bus_section.clone(),
-        handle_tie_group: normalize_opt_str(payload.handle_tie_group.as_deref()),
+        handle_tie_group: normalize_opt(payload.handle_tie_group.as_deref()),
         poles: payload.poles,
         amperage: payload.amperage,
-        circuit_voltage: normalize_opt_str(payload.circuit_voltage.as_deref()),
-        wire_gauge: normalize_opt_str(payload.wire_gauge.as_deref()),
+        circuit_voltage: normalize_opt(payload.circuit_voltage.as_deref()),
+        wire_gauge: normalize_opt(payload.wire_gauge.as_deref()),
         conductor_material: payload.conductor_material.clone(),
         is_grounded: payload.is_grounded.clone(),
         protection_type: payload.protection_type.clone(),

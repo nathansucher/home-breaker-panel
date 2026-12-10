@@ -18,11 +18,14 @@ use crate::domain::slot_validation::{
     validate_breaker_placement, validate_panel_config, BreakerPlacementInput,
     PanelValidationConfig, SlotClaim,
 };
-use crate::domain::upload_safety::{detect_image_magic, sanitize_filename};
+use crate::domain::upload_safety::{detect_image_magic, sanitize_filename, MAX_UPLOAD_BYTES};
 use crate::error::AppError;
+use crate::routes::extract_multipart_file;
 use crate::AppState;
 
 pub const BACKUP_SCHEMA_VERSION: u32 = 1;
+const MAX_BACKUP_JSON_BYTES: usize = 10 * 1024 * 1024;
+const MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES: usize = 100 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 pub struct ExportQuery {
@@ -234,58 +237,68 @@ pub async fn export(
         )));
     }
 
-    let doc = BackupDocument {
-        schema_version: BACKUP_SCHEMA_VERSION,
-        exported_at: Utc::now().to_rfc3339(),
-        panels: sqlx::query_as::<_, BackupPanel>(
-            "SELECT * FROM panels ORDER BY sort_order ASC, created_at ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-        breakers: sqlx::query_as::<_, BackupBreaker>(
-            "SELECT * FROM breakers ORDER BY created_at ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-        breaker_slots: sqlx::query_as::<_, BackupBreakerSlot>(
-            "SELECT * FROM breaker_slots ORDER BY panel_id ASC, slot_number ASC, half_slot ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-        panel_accessories: sqlx::query_as::<_, BackupAccessory>(
-            "SELECT * FROM panel_accessories ORDER BY created_at ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-        floors: sqlx::query_as::<_, BackupFloor>(
-            "SELECT * FROM floors ORDER BY level_order ASC, created_at ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-        rooms: sqlx::query_as::<_, BackupRoom>("SELECT * FROM rooms ORDER BY created_at ASC")
-            .fetch_all(&state.pool)
+    let mut conn = state.pool.acquire().await?;
+    sqlx::query("BEGIN DEFERRED").execute(&mut *conn).await?;
+
+    let doc_res: Result<BackupDocument, sqlx::Error> = async {
+        Ok(BackupDocument {
+            schema_version: BACKUP_SCHEMA_VERSION,
+            exported_at: Utc::now().to_rfc3339(),
+            panels: sqlx::query_as::<_, BackupPanel>(
+                "SELECT * FROM panels ORDER BY sort_order ASC, created_at ASC",
+            )
+            .fetch_all(&mut *conn)
             .await?,
-        fixtures: sqlx::query_as::<_, BackupFixture>(
-            "SELECT * FROM fixtures ORDER BY created_at ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-        panel_upgrades: sqlx::query_as::<_, BackupPanelUpgrade>(
-            "SELECT * FROM panel_upgrades ORDER BY created_at ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-        upgrade_circuit_mappings: sqlx::query_as::<_, BackupUpgradeMapping>(
-            "SELECT * FROM upgrade_circuit_mappings ORDER BY created_at ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-        upgrade_fixture_overrides: sqlx::query_as::<_, BackupUpgradeFixtureOverride>(
-            "SELECT * FROM upgrade_fixture_overrides",
-        )
-        .fetch_all(&state.pool)
-        .await?,
-    };
+            breakers: sqlx::query_as::<_, BackupBreaker>(
+                "SELECT * FROM breakers ORDER BY created_at ASC",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+            breaker_slots: sqlx::query_as::<_, BackupBreakerSlot>(
+                "SELECT * FROM breaker_slots ORDER BY panel_id ASC, slot_number ASC, half_slot ASC",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+            panel_accessories: sqlx::query_as::<_, BackupAccessory>(
+                "SELECT * FROM panel_accessories ORDER BY created_at ASC",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+            floors: sqlx::query_as::<_, BackupFloor>(
+                "SELECT * FROM floors ORDER BY level_order ASC, created_at ASC",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+            rooms: sqlx::query_as::<_, BackupRoom>("SELECT * FROM rooms ORDER BY created_at ASC")
+                .fetch_all(&mut *conn)
+                .await?,
+            fixtures: sqlx::query_as::<_, BackupFixture>(
+                "SELECT * FROM fixtures ORDER BY created_at ASC",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+            panel_upgrades: sqlx::query_as::<_, BackupPanelUpgrade>(
+                "SELECT * FROM panel_upgrades ORDER BY created_at ASC",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+            upgrade_circuit_mappings: sqlx::query_as::<_, BackupUpgradeMapping>(
+                "SELECT * FROM upgrade_circuit_mappings ORDER BY created_at ASC",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+            upgrade_fixture_overrides: sqlx::query_as::<_, BackupUpgradeFixtureOverride>(
+                "SELECT * FROM upgrade_fixture_overrides",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+        })
+    }
+    .await;
+
+    let _ = sqlx::query("COMMIT").execute(&mut *conn).await;
+    drop(conn);
+    let doc = doc_res?;
 
     let json_bytes = serde_json::to_vec_pretty(&doc).map_err(AppError::internal)?;
 
@@ -361,7 +374,7 @@ pub async fn import(
     State(state): State<AppState>,
     _session: AuthSession,
     headers: HeaderMap,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> Result<Json<BackupImportResponse>, AppError> {
     let ct = headers
         .get(CONTENT_TYPE)
@@ -369,22 +382,7 @@ pub async fn import(
         .unwrap_or("");
 
     let raw_bytes: Vec<u8> = if ct.starts_with("multipart/form-data") {
-        let mut found: Option<Vec<u8>> = None;
-        while let Some(field) = multipart
-            .next_field()
-            .await
-            .map_err(|e| AppError::BadRequest(format!("Invalid multipart payload: {e}")))?
-        {
-            if field.name() == Some("file") {
-                let data = field
-                    .bytes()
-                    .await
-                    .map_err(|e| AppError::BadRequest(format!("Failed reading backup: {e}")))?;
-                found = Some(data.to_vec());
-                break;
-            }
-        }
-        found.ok_or_else(|| AppError::BadRequest("Missing 'file' field".to_string()))?
+        extract_multipart_file(multipart, "file").await?
     } else {
         return Err(AppError::BadRequest(
             "Upload backup as multipart/form-data with field 'file'".to_string(),
@@ -471,9 +469,10 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
 
         let mut backup_json: Option<Vec<u8>> = None;
         let mut uploads: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut total_uncompressed: usize = 0;
 
         for i in 0..archive.len() {
-            let mut entry = archive
+            let entry = archive
                 .by_index(i)
                 .map_err(|e| AppError::BadRequest(format!("Corrupt ZIP entry: {e}")))?;
             if entry.is_dir() {
@@ -483,17 +482,39 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
                 .name()
                 .map_err(|e| AppError::BadRequest(format!("Invalid ZIP entry name: {e}")))?
                 .into_owned();
+
+            let (is_json, upload_safe_name, max_entry_bytes) = if entry_name == "backup.json" {
+                (true, None, MAX_BACKUP_JSON_BYTES)
+            } else if let Some(raw_fname) = entry_name.strip_prefix("uploads/") {
+                let safe = sanitize_filename(raw_fname)?.to_string();
+                (false, Some(safe), MAX_UPLOAD_BYTES)
+            } else {
+                continue;
+            };
+
             let mut buf = Vec::new();
             entry
+                .take((max_entry_bytes + 1) as u64)
                 .read_to_end(&mut buf)
                 .map_err(|e| AppError::BadRequest(format!("Failed reading ZIP entry: {e}")))?;
+            if buf.len() > max_entry_bytes {
+                return Err(AppError::BadRequest(format!(
+                    "ZIP entry '{entry_name}' exceeds maximum uncompressed size"
+                )));
+            }
 
-            if entry_name == "backup.json" {
+            total_uncompressed = total_uncompressed.saturating_add(buf.len());
+            if total_uncompressed > MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES {
+                return Err(AppError::BadRequest(
+                    "ZIP backup exceeds maximum total uncompressed size".to_string(),
+                ));
+            }
+
+            if is_json {
                 backup_json = Some(buf);
-            } else if let Some(raw_fname) = entry_name.strip_prefix("uploads/") {
-                let safe = sanitize_filename(raw_fname)?;
+            } else if let Some(safe) = upload_safe_name {
                 detect_image_magic(&buf)?;
-                uploads.push((safe.to_string(), buf));
+                uploads.push((safe, buf));
             }
         }
 
@@ -534,8 +555,26 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         panel_cfgs.insert(p.id.as_str(), cfg);
     }
 
+    let breaker_panel_ids: HashMap<&str, &str> = doc
+        .breakers
+        .iter()
+        .map(|b| (b.id.as_str(), b.panel_id.as_str()))
+        .collect();
+
     let mut slots_by_breaker: HashMap<&str, Vec<SlotClaim>> = HashMap::new();
     for s in &doc.breaker_slots {
+        let Some(&owner_panel_id) = breaker_panel_ids.get(s.breaker_id.as_str()) else {
+            return Err(AppError::BadRequest(format!(
+                "Breaker slot references missing breaker '{}'",
+                s.breaker_id
+            )));
+        };
+        if s.panel_id != owner_panel_id {
+            return Err(AppError::BadRequest(format!(
+                "Breaker slot for '{}' has panel_id '{}' but breaker belongs to panel '{}'",
+                s.breaker_id, s.panel_id, owner_panel_id
+            )));
+        }
         slots_by_breaker
             .entry(s.breaker_id.as_str())
             .or_default()
@@ -546,6 +585,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
     }
 
     let mut breakers_by_panel: HashMap<&str, Vec<BreakerPlacementInput>> = HashMap::new();
+    let mut subpanel_edges: HashMap<&str, Vec<&str>> = HashMap::new();
     for b in &doc.breakers {
         let Some(cfg) = panel_cfgs.get(b.panel_id.as_str()) else {
             return Err(AppError::BadRequest(format!(
@@ -553,6 +593,18 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
                 b.id, b.panel_id
             )));
         };
+        if let Some(ref tid) = b.target_panel_id {
+            if !panel_cfgs.contains_key(tid.as_str()) {
+                return Err(AppError::BadRequest(format!(
+                    "Breaker '{}' references missing target panel '{}'",
+                    b.id, tid
+                )));
+            }
+            subpanel_edges
+                .entry(b.panel_id.as_str())
+                .or_default()
+                .push(tid.as_str());
+        }
         let input = BreakerPlacementInput {
             id: Some(b.id.clone()),
             bus_section: b.bus_section.clone(),
@@ -575,6 +627,73 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         let existing = breakers_by_panel.entry(b.panel_id.as_str()).or_default();
         validate_breaker_placement(cfg, &input, existing, None)?;
         existing.push(input);
+    }
+
+    // Check subpanel feeder cycles
+    for &start in subpanel_edges.keys() {
+        let mut visited: HashSet<&str> = HashSet::new();
+        let mut stack: Vec<&str> = subpanel_edges.get(start).cloned().unwrap_or_default();
+        while let Some(curr) = stack.pop() {
+            if curr == start {
+                return Err(AppError::BadRequest(
+                    "Backup contains a subpanel feeder cycle".to_string(),
+                ));
+            }
+            if visited.insert(curr)
+                && let Some(nexts) = subpanel_edges.get(curr)
+            {
+                stack.extend(nexts.iter().copied());
+            }
+        }
+    }
+
+    // Validate fixtures: active panel links and acyclic GFCI chains
+    let gfci_parent: HashMap<&str, Option<&str>> = doc
+        .fixtures
+        .iter()
+        .map(|fx| (fx.id.as_str(), fx.protected_by_fixture_id.as_deref()))
+        .collect();
+
+    for fx in &doc.fixtures {
+        if let Some(ref bid) = fx.breaker_id {
+            let Some(&pid) = breaker_panel_ids.get(bid.as_str()) else {
+                return Err(AppError::BadRequest(format!(
+                    "Fixture '{}' references missing breaker '{}'",
+                    fx.id, bid
+                )));
+            };
+            if panel_cfgs.get(pid).is_some_and(|cfg| cfg.status != "active") {
+                return Err(AppError::BadRequest(format!(
+                    "Fixture '{}' links to breaker '{}' on non-active panel '{}'",
+                    fx.id, bid, pid
+                )));
+            }
+        }
+        if let Some(ref pid) = fx.linked_panel_id {
+            let Some(cfg) = panel_cfgs.get(pid.as_str()) else {
+                return Err(AppError::BadRequest(format!(
+                    "Fixture '{}' references missing linked panel '{}'",
+                    fx.id, pid
+                )));
+            };
+            if cfg.status != "active" {
+                return Err(AppError::BadRequest(format!(
+                    "Fixture '{}' links to non-active panel '{}'",
+                    fx.id, pid
+                )));
+            }
+        }
+        let mut seen: HashSet<&str> = HashSet::from([fx.id.as_str()]);
+        let mut curr = fx.protected_by_fixture_id.as_deref();
+        while let Some(next_id) = curr {
+            if !seen.insert(next_id) {
+                return Err(AppError::BadRequest(format!(
+                    "Backup contains a GFCI protection chain cycle involving fixture '{}'",
+                    fx.id
+                )));
+            }
+            curr = gfci_parent.get(next_id).copied().flatten();
+        }
     }
 
     Ok(())

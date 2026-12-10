@@ -68,6 +68,13 @@ pub fn compute_upgrade_analysis(
         blocking_errors.push("Upgrade has already been executed.".to_string());
     } else if upgrade_status == "cancelled" {
         blocking_errors.push("Cancelled upgrade plans cannot be executed.".to_string());
+    } else {
+        if source_panel.status != "active" {
+            blocking_errors.push("Source panel is no longer active.".to_string());
+        }
+        if target_panel.status != "planned" {
+            blocking_errors.push("Target panel is not in planned status.".to_string());
+        }
     }
 
     if !unmapped_source_breaker_ids.is_empty() {

@@ -4,7 +4,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
@@ -22,6 +21,7 @@ use crate::models::upgrade::{
     UpsertMappingsPayload,
 };
 use crate::routes::panels::{fetch_panel_detail, fetch_panel_row};
+use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
 
 #[derive(Debug, FromRow)]
@@ -70,11 +70,6 @@ struct UpstreamFeederQueryRow {
 #[derive(Debug, FromRow)]
 struct CountRow {
     count: i64,
-}
-
-#[derive(Serialize)]
-pub struct OkResponse {
-    pub ok: bool,
 }
 
 pub async fn list(
@@ -310,6 +305,11 @@ pub async fn update(
             "Completed upgrade plans cannot be edited (use revert if needed)".to_string(),
         ));
     }
+    if existing.status == "cancelled" {
+        return Err(AppError::BadRequest(
+            "Cancelled upgrade plans cannot be edited or re-opened".to_string(),
+        ));
+    }
     if payload.name.trim().is_empty() {
         return Err(AppError::BadRequest("Upgrade name is required".to_string()));
     }
@@ -410,6 +410,10 @@ pub async fn upsert_mappings(
     .map(|r| r.id)
     .collect();
 
+    let mut seen_pairs: HashSet<(&str, Option<&str>)> = HashSet::new();
+    let mut retired_sources: HashSet<&str> = HashSet::new();
+    let mut non_retired_sources: HashSet<&str> = HashSet::new();
+
     for entry in &payload.mappings {
         if !source_ids.contains(&entry.source_breaker_id) {
             return Err(AppError::BadRequest(format!(
@@ -429,6 +433,12 @@ pub async fn upsert_mappings(
                     "Retired mappings must not specify target_breaker_id".to_string(),
                 ));
             }
+            if !retired_sources.insert(entry.source_breaker_id.as_str()) {
+                return Err(AppError::BadRequest(format!(
+                    "Duplicate retire mapping for source breaker '{}'",
+                    entry.source_breaker_id
+                )));
+            }
         } else {
             let Some(ref tid) = entry.target_breaker_id else {
                 return Err(AppError::BadRequest(format!(
@@ -441,6 +451,23 @@ pub async fn upsert_mappings(
                     "Target breaker '{tid}' does not belong to this upgrade's planned panel"
                 )));
             }
+            non_retired_sources.insert(entry.source_breaker_id.as_str());
+        }
+        if !seen_pairs.insert((
+            entry.source_breaker_id.as_str(),
+            entry.target_breaker_id.as_deref(),
+        )) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate mapping for source breaker '{}'",
+                entry.source_breaker_id
+            )));
+        }
+    }
+    for src in &retired_sources {
+        if non_retired_sources.contains(src) {
+            return Err(AppError::BadRequest(format!(
+                "Source breaker '{src}' cannot be both retired and mapped to a target breaker"
+            )));
         }
     }
 
@@ -543,8 +570,21 @@ pub async fn upsert_fixture_overrides(
     .map(|r| r.id)
     .collect();
 
+    let source_fixture_ids: HashSet<String> =
+        fetch_source_fixtures(&state.pool, &upgrade.source_panel_id)
+            .await?
+            .into_iter()
+            .map(|f| f.fixture_id)
+            .collect();
+
     let mut tx = state.pool.begin().await?;
     for ov in &payload.overrides {
+        if !source_fixture_ids.contains(&ov.fixture_id) {
+            return Err(AppError::BadRequest(format!(
+                "Fixture '{}' is not linked to a breaker on this upgrade's source panel",
+                ov.fixture_id
+            )));
+        }
         if let Some(ref tid) = ov.target_breaker_id
             && !target_ids.contains(tid)
         {
@@ -691,14 +731,11 @@ pub async fn execute_cutover(
 
     let upgrade = fetch_upgrade_row(&state.pool, &id).await?;
     let detail = fetch_upgrade_detail(&state.pool, &id).await?;
-    let source_fixtures = fetch_source_fixtures(&state.pool, &upgrade.source_panel_id).await?;
 
     let mut conn = state.pool.acquire().await?;
     sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
 
-    if let Err(err) =
-        execute_cutover_inside_tx(&mut conn, &upgrade, &detail, &source_fixtures).await
-    {
+    if let Err(err) = execute_cutover_inside_tx(&mut conn, &upgrade, &detail).await {
         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
         return Err(err);
     }
@@ -715,22 +752,10 @@ pub async fn revert_cutover(
     _session: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<UpgradeDetailDto>, AppError> {
-    let upgrade = fetch_upgrade_row(&state.pool, &id).await?;
-    if upgrade.status != "completed" {
-        return Err(AppError::BadRequest(
-            "Only completed upgrades can be reverted".to_string(),
-        ));
-    }
-    let snapshot_json = upgrade.pre_cutover_snapshot_json.ok_or_else(|| {
-        AppError::BadRequest("No pre-cutover snapshot recorded for this upgrade".to_string())
-    })?;
-    let snapshot: PreCutoverSnapshot =
-        serde_json::from_str(&snapshot_json).map_err(AppError::internal)?;
-
     let mut conn = state.pool.acquire().await?;
     sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
 
-    if let Err(err) = revert_cutover_inside_tx(&mut conn, &id, &snapshot).await {
+    if let Err(err) = revert_cutover_inside_tx(&mut conn, &id).await {
         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
         return Err(err);
     }
@@ -746,11 +771,10 @@ async fn execute_cutover_inside_tx(
     conn: &mut SqliteConnection,
     upgrade: &PanelUpgradeRow,
     detail: &UpgradeDetailDto,
-    source_fixtures: &[SourceFixtureRef],
 ) -> Result<(), AppError> {
     let upgrade_id = upgrade.id.as_str();
 
-    // Re-check status inside lock to prevent concurrent double cutover
+    // Re-check upgrade status, panel statuses, mappings, fixtures, and overrides inside write lock
     let locked_row = sqlx::query_as::<_, IdStatusRow>(
         "SELECT id, status FROM panel_upgrades WHERE id = ?",
     )
@@ -758,6 +782,45 @@ async fn execute_cutover_inside_tx(
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(|| AppError::NotFound("Upgrade plan not found".to_string()))?;
+
+    let src_panel_status = sqlx::query_as::<_, IdStatusRow>("SELECT id, status FROM panels WHERE id = ?")
+        .bind(&upgrade.source_panel_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Source panel not found".to_string()))?
+        .status;
+    let tgt_panel_status = sqlx::query_as::<_, IdStatusRow>("SELECT id, status FROM panels WHERE id = ?")
+        .bind(&upgrade.target_panel_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Target panel not found".to_string()))?
+        .status;
+
+    let mut locked_source_panel = detail.source_panel.clone();
+    locked_source_panel.status = src_panel_status;
+    let mut locked_target_panel = detail.target_panel.clone();
+    locked_target_panel.status = tgt_panel_status;
+
+    let mapping_rows = sqlx::query_as::<_, UpgradeMappingRow>(
+        "SELECT * FROM upgrade_circuit_mappings WHERE upgrade_id = ? ORDER BY created_at ASC",
+    )
+    .bind(upgrade_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let locked_mappings: Vec<UpgradeMappingDto> = mapping_rows
+        .into_iter()
+        .map(|m| UpgradeMappingDto {
+            id: m.id,
+            upgrade_id: m.upgrade_id,
+            source_breaker_id: m.source_breaker_id,
+            target_breaker_id: m.target_breaker_id,
+            action: m.action,
+            cutover_notes: m.cutover_notes,
+            created_at: m.created_at,
+        })
+        .collect();
+
+    let source_fixtures = fetch_source_fixtures_conn(&mut *conn, &upgrade.source_panel_id).await?;
 
     let override_rows = sqlx::query_as::<_, UpgradeFixtureOverrideRow>(
         "SELECT * FROM upgrade_fixture_overrides WHERE upgrade_id = ?",
@@ -772,10 +835,10 @@ async fn execute_cutover_inside_tx(
 
     let analysis = compute_upgrade_analysis(
         &locked_row.status,
-        &detail.source_panel,
-        &detail.target_panel,
-        &detail.mappings,
-        source_fixtures,
+        &locked_source_panel,
+        &locked_target_panel,
+        &locked_mappings,
+        &source_fixtures,
         &overrides,
     );
     if !analysis.blocking_errors.is_empty() {
@@ -834,7 +897,7 @@ async fn execute_cutover_inside_tx(
         .collect();
 
     let mut mappings_by_source: HashMap<&str, Vec<&UpgradeMappingDto>> = HashMap::new();
-    for m in &detail.mappings {
+    for m in &locked_mappings {
         mappings_by_source
             .entry(m.source_breaker_id.as_str())
             .or_default()
@@ -878,9 +941,9 @@ async fn execute_cutover_inside_tx(
 
     let snapshot = PreCutoverSnapshot {
         source_panel_id: upgrade.source_panel_id.clone(),
-        source_panel_prev_status: detail.source_panel.status.clone(),
+        source_panel_prev_status: locked_source_panel.status.clone(),
         target_panel_id: upgrade.target_panel_id.clone(),
-        target_panel_prev_status: detail.target_panel.status.clone(),
+        target_panel_prev_status: locked_target_panel.status.clone(),
         fixture_breakers,
         panel_location_pins,
         upstream_feeder_breakers,
@@ -904,7 +967,7 @@ async fn execute_cutover_inside_tx(
         .await?;
 
     // 2. Remap fixtures.breaker_id
-    for fx in source_fixtures {
+    for fx in &source_fixtures {
         let m_list = mappings_by_source
             .get(fx.breaker_id.as_str())
             .cloned()
@@ -992,8 +1055,91 @@ async fn execute_cutover_inside_tx(
 async fn revert_cutover_inside_tx(
     conn: &mut SqliteConnection,
     upgrade_id: &str,
-    snapshot: &PreCutoverSnapshot,
 ) -> Result<(), AppError> {
+    let upgrade = sqlx::query_as::<_, PanelUpgradeRow>("SELECT * FROM panel_upgrades WHERE id = ?")
+        .bind(upgrade_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Upgrade plan '{upgrade_id}' not found")))?;
+
+    if upgrade.status != "completed" {
+        return Err(AppError::BadRequest(
+            "Only completed upgrades can be reverted".to_string(),
+        ));
+    }
+    let snapshot_json = upgrade.pre_cutover_snapshot_json.ok_or_else(|| {
+        AppError::BadRequest("No pre-cutover snapshot recorded for this upgrade".to_string())
+    })?;
+    let snapshot: PreCutoverSnapshot =
+        serde_json::from_str(&snapshot_json).map_err(AppError::internal)?;
+
+    // Prevent reverting if post-cutover live references would be left pointing at a 'planned' panel
+    let snap_fixture_ids: HashSet<&str> = snapshot
+        .fixture_breakers
+        .iter()
+        .map(|f| f.fixture_id.as_str())
+        .collect();
+    let current_target_fixtures = sqlx::query_as::<_, IdRow>(
+        r#"
+        SELECT fx.id
+        FROM fixtures fx
+        JOIN breakers b ON b.id = fx.breaker_id
+        WHERE b.panel_id = ?
+        "#,
+    )
+    .bind(&snapshot.target_panel_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let extra_fixtures = current_target_fixtures
+        .iter()
+        .filter(|r| !snap_fixture_ids.contains(r.id.as_str()))
+        .count();
+    if extra_fixtures > 0 {
+        return Err(AppError::Conflict(format!(
+            "Cannot revert: {extra_fixtures} fixture(s) were linked to the promoted panel after cutover. Unlink or reassign them first."
+        )));
+    }
+
+    let snap_pin_ids: HashSet<&str> = snapshot
+        .panel_location_pins
+        .iter()
+        .map(|p| p.fixture_id.as_str())
+        .collect();
+    let current_target_pins =
+        sqlx::query_as::<_, IdRow>("SELECT id FROM fixtures WHERE linked_panel_id = ?")
+            .bind(&snapshot.target_panel_id)
+            .fetch_all(&mut *conn)
+            .await?;
+    let extra_pins = current_target_pins
+        .iter()
+        .filter(|r| !snap_pin_ids.contains(r.id.as_str()))
+        .count();
+    if extra_pins > 0 {
+        return Err(AppError::Conflict(format!(
+            "Cannot revert: {extra_pins} panel location pin(s) were linked to the promoted panel after cutover. Unlink them first."
+        )));
+    }
+
+    let snap_feeder_ids: HashSet<&str> = snapshot
+        .upstream_feeder_breakers
+        .iter()
+        .map(|u| u.breaker_id.as_str())
+        .collect();
+    let current_target_feeders =
+        sqlx::query_as::<_, IdRow>("SELECT id FROM breakers WHERE target_panel_id = ?")
+            .bind(&snapshot.target_panel_id)
+            .fetch_all(&mut *conn)
+            .await?;
+    let extra_feeders = current_target_feeders
+        .iter()
+        .filter(|r| !snap_feeder_ids.contains(r.id.as_str()))
+        .count();
+    if extra_feeders > 0 {
+        return Err(AppError::Conflict(format!(
+            "Cannot revert: {extra_feeders} upstream feeder breaker(s) were linked to the promoted panel after cutover. Unlink them first."
+        )));
+    }
+
     let now = Utc::now().to_rfc3339();
 
     sqlx::query("UPDATE panels SET status = ?, updated_at = ? WHERE id = ?")
@@ -1199,6 +1345,14 @@ async fn fetch_source_fixtures(
     pool: &SqlitePool,
     source_panel_id: &str,
 ) -> Result<Vec<SourceFixtureRef>, AppError> {
+    let mut conn = pool.acquire().await?;
+    fetch_source_fixtures_conn(&mut conn, source_panel_id).await
+}
+
+async fn fetch_source_fixtures_conn(
+    conn: &mut SqliteConnection,
+    source_panel_id: &str,
+) -> Result<Vec<SourceFixtureRef>, AppError> {
     let rows = sqlx::query_as::<_, SourceFixtureQueryRow>(
         r#"
         SELECT fx.id AS fixture_id, fx.name AS fixture_name, fl.name AS floor_name,
@@ -1212,7 +1366,7 @@ async fn fetch_source_fixtures(
         "#,
     )
     .bind(source_panel_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     Ok(rows
@@ -1295,12 +1449,6 @@ pub async fn fetch_upgrade_detail(
         created_at: row.created_at,
         updated_at: row.updated_at,
     })
-}
-
-fn normalize_opt(val: Option<&str>) -> Option<String> {
-    val.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
 }
 
 fn normalize_checklist(raw: &str) -> String {

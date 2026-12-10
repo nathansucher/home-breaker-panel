@@ -25,6 +25,7 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub static_dir: PathBuf,
     pub cookie_secure: CookieSecureMode,
+    pub trust_proxy: bool,
     pub app_username: Option<String>,
     pub app_password: Option<String>,
 }
@@ -42,6 +43,9 @@ impl Config {
         let cookie_secure = env::var("COOKIE_SECURE")
             .map(|v| CookieSecureMode::from_env_str(&v))
             .unwrap_or(CookieSecureMode::Auto);
+        let trust_proxy = env::var("TRUST_PROXY")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"));
 
         let app_username = env::var("APP_USERNAME")
             .ok()
@@ -57,6 +61,7 @@ impl Config {
             data_dir,
             static_dir,
             cookie_secure,
+            trust_proxy,
             app_username,
             app_password,
         }

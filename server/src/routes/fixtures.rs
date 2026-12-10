@@ -4,7 +4,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use serde::Serialize;
 use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
@@ -13,6 +12,7 @@ use crate::error::AppError;
 use crate::models::floor::{FixtureDto, FixtureRow, RoomRow, UpsertFixturePayload};
 use crate::routes::floors::{fetch_fixture_dto, fetch_floor_row};
 use crate::routes::rooms::{resolve_room_id, room_row_to_dto};
+use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
 
 const VALID_FIXTURE_TYPES: &[&str] = &[
@@ -52,11 +52,6 @@ struct RoomFloorRow {
 #[derive(Debug, FromRow)]
 struct GfciParentRow {
     protected_by_fixture_id: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct OkResponse {
-    pub ok: bool,
 }
 
 pub async fn create(
@@ -349,10 +344,4 @@ async fn validate_gfci_chain(
     }
 
     Ok(())
-}
-
-fn normalize_opt(val: Option<&str>) -> Option<String> {
-    val.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
 }

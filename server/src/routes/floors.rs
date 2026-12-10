@@ -4,7 +4,6 @@ use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use serde::Serialize;
 use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
@@ -16,6 +15,7 @@ use crate::models::floor::{
     UpsertFloorPayload,
 };
 use crate::routes::rooms::room_row_to_dto;
+use crate::routes::{extract_multipart_file, OkResponse};
 use crate::AppState;
 
 #[derive(Debug, FromRow)]
@@ -45,11 +45,6 @@ struct SlotRow {
 struct IdNameRow {
     id: String,
     name: String,
-}
-
-#[derive(Serialize)]
-pub struct OkResponse {
-    pub ok: bool,
 }
 
 pub async fn list(
@@ -211,27 +206,10 @@ pub async fn upload_background(
     State(state): State<AppState>,
     _session: AuthSession,
     Path(id): Path<String>,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> Result<Json<FloorDetailDto>, AppError> {
     let floor = fetch_floor_row(&state.pool, &id).await?;
-
-    let mut file_bytes: Option<Vec<u8>> = None;
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid multipart payload: {e}")))?
-    {
-        if field.name() == Some("file") {
-            let data = field
-                .bytes()
-                .await
-                .map_err(|e| AppError::BadRequest(format!("Failed reading upload: {e}")))?;
-            file_bytes = Some(data.to_vec());
-            break;
-        }
-    }
-
-    let bytes = file_bytes.ok_or_else(|| AppError::BadRequest("Missing 'file' field".to_string()))?;
+    let bytes = extract_multipart_file(multipart, "file").await?;
     let filename = save_validated_image(&state.config.uploads_dir(), &bytes).await?;
     let now = Utc::now().to_rfc3339();
 

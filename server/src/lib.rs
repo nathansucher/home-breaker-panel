@@ -9,6 +9,7 @@ pub mod routes;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -155,6 +156,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let mut router = Router::new()
         .nest("/api", api_router)
+        .layer(DefaultBodyLimit::max(50 * 1024 * 1024))
         .layer(RequestBodyLimitLayer::new(50 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());

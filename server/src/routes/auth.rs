@@ -1,6 +1,8 @@
-use axum::extract::State;
+use std::net::SocketAddr;
+
+use axum::extract::{ConnectInfo, State};
 use axum::http::header::SET_COOKIE;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use axum_extra::extract::cookie::CookieJar;
@@ -15,6 +17,7 @@ use crate::auth::{
     validate_username, verify_password, AuthSession, SESSION_COOKIE_NAME,
 };
 use crate::error::AppError;
+use crate::routes::OkResponse;
 use crate::AppState;
 
 #[derive(Debug, FromRow)]
@@ -64,11 +67,6 @@ pub struct AuthUserResponse {
     pub username: String,
 }
 
-#[derive(Serialize)]
-pub struct OkResponse {
-    pub ok: bool,
-}
-
 pub async fn status(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -96,10 +94,15 @@ pub async fn status(
 
 pub async fn setup(
     State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(payload): Json<SetupRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let ip = extract_client_ip(&headers);
+    let ip = extract_client_ip(
+        &headers,
+        extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0),
+        state.config.trust_proxy,
+    );
     if let Err(retry_after) = state.rate_limiter.check_and_record(&format!("setup:{ip}")) {
         return Err(AppError::TooManyRequests(format!(
             "Too many attempts. Try again in {retry_after} seconds."
@@ -164,10 +167,15 @@ pub async fn setup(
 
 pub async fn login(
     State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let ip = extract_client_ip(&headers);
+    let ip = extract_client_ip(
+        &headers,
+        extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0),
+        state.config.trust_proxy,
+    );
     if let Err(retry_after) = state.rate_limiter.check_and_record(&format!("login:{ip}")) {
         return Err(AppError::TooManyRequests(format!(
             "Too many login attempts. Try again in {retry_after} seconds."
@@ -244,9 +252,25 @@ pub async fn logout(
 
 pub async fn change_password(
     State(state): State<AppState>,
+    extensions: Extensions,
+    headers: HeaderMap,
     session: AuthSession,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<Json<OkResponse>, AppError> {
+    let ip = extract_client_ip(
+        &headers,
+        extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0),
+        state.config.trust_proxy,
+    );
+    if let Err(retry_after) = state
+        .rate_limiter
+        .check_and_record(&format!("change_password:{ip}"))
+    {
+        return Err(AppError::TooManyRequests(format!(
+            "Too many password change attempts. Try again in {retry_after} seconds."
+        )));
+    }
+
     let user = sqlx::query_as::<_, AuthUserRow>(
         "SELECT id, username, password_hash FROM auth_user WHERE id = ?",
     )

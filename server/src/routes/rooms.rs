@@ -2,19 +2,14 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use serde::Serialize;
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
 use crate::error::AppError;
 use crate::models::floor::{Point2D, RoomDto, RoomRow, UpsertRoomPayload};
 use crate::routes::floors::fetch_floor_row;
+use crate::routes::OkResponse;
 use crate::AppState;
-
-#[derive(Serialize)]
-pub struct OkResponse {
-    pub ok: bool,
-}
 
 pub async fn create(
     State(state): State<AppState>,

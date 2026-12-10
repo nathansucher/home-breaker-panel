@@ -2,7 +2,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use serde::Serialize;
 use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
@@ -10,6 +9,7 @@ use crate::auth::AuthSession;
 use crate::error::AppError;
 use crate::models::panel::{AccessoryDto, AccessoryRow, UpsertAccessoryPayload};
 use crate::routes::panels::fetch_panel_row;
+use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
 
 const VALID_ACCESSORY_TYPES: &[&str] = &[
@@ -29,11 +29,6 @@ struct BreakerLabelRow {
     id: String,
     panel_id: String,
     label: String,
-}
-
-#[derive(Serialize)]
-pub struct OkResponse {
-    pub ok: bool,
 }
 
 pub async fn create(
@@ -231,12 +226,6 @@ async fn validate_breaker_belongs_to_panel(
     }
     let _ = row.id;
     Ok(Some(row.label))
-}
-
-fn normalize_opt(val: Option<&str>) -> Option<String> {
-    val.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
 }
 
 fn row_to_dto(row: AccessoryRow, breaker_label: Option<String>) -> AccessoryDto {

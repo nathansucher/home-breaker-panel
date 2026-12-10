@@ -20,6 +20,7 @@ fn test_config(data_dir: PathBuf) -> Config {
         data_dir,
         static_dir: PathBuf::from("./static-test-unused"),
         cookie_secure: CookieSecureMode::Auto,
+        trust_proxy: false,
         app_username: None,
         app_password: None,
     }

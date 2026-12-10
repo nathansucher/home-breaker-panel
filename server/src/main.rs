@@ -106,7 +106,10 @@ async fn main() -> ExitCode {
     tracing::info!(%addr, data_dir = %config.data_dir.display(), "Home Breaker Panel server listening");
 
     let app = build_router(state);
-    if let Err(err) = axum::serve(listener, app)
+    if let Err(err) = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
         .with_graceful_shutdown(shutdown_signal())
         .await
     {

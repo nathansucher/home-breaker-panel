@@ -4,7 +4,7 @@ use axum::extract::{Multipart, Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
@@ -19,6 +19,7 @@ use crate::models::panel::{
     AccessoryDto, AccessoryRow, BreakerDto, BreakerRow, BreakerSlotRow, FeederLinkDto,
     PanelDetailDto, PanelRow, PanelSummaryDto, UpsertPanelPayload,
 };
+use crate::routes::{extract_multipart_file, OkResponse};
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -49,11 +50,6 @@ struct FeederQueryRow {
 struct PanelNameRow {
     id: String,
     name: String,
-}
-
-#[derive(Serialize)]
-pub struct OkResponse {
-    pub ok: bool,
 }
 
 pub async fn list(
@@ -369,14 +365,15 @@ pub async fn delete(
     let panel = fetch_panel_row(&state.pool, &id).await?;
 
     let upgrade_ref = sqlx::query_as::<_, CountRow>(
-        "SELECT COUNT(*) AS count FROM panel_upgrades WHERE source_panel_id = ?",
+        "SELECT COUNT(*) AS count FROM panel_upgrades WHERE source_panel_id = ? OR target_panel_id = ?",
     )
+    .bind(&id)
     .bind(&id)
     .fetch_one(&state.pool)
     .await?;
     if upgrade_ref.count > 0 {
         return Err(AppError::Conflict(
-            "Cannot delete a panel referenced as the source of an upgrade plan".to_string(),
+            "Cannot delete a panel referenced by an upgrade plan".to_string(),
         ));
     }
 
@@ -396,27 +393,16 @@ pub async fn upload_photo(
     State(state): State<AppState>,
     _session: AuthSession,
     Path(id): Path<String>,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> Result<Json<PanelDetailDto>, AppError> {
     let panel = fetch_panel_row(&state.pool, &id).await?;
-
-    let mut file_bytes: Option<Vec<u8>> = None;
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid multipart payload: {e}")))?
-    {
-        if field.name() == Some("file") {
-            let data = field
-                .bytes()
-                .await
-                .map_err(|e| AppError::BadRequest(format!("Failed reading upload: {e}")))?;
-            file_bytes = Some(data.to_vec());
-            break;
-        }
+    if panel.status == "archived" {
+        return Err(AppError::BadRequest(
+            "Archived panels are read-only".to_string(),
+        ));
     }
 
-    let bytes = file_bytes.ok_or_else(|| AppError::BadRequest("Missing 'file' field".to_string()))?;
+    let bytes = extract_multipart_file(multipart, "file").await?;
     let filename = save_validated_image(&state.config.uploads_dir(), &bytes).await?;
     let now = Utc::now().to_rfc3339();
 
@@ -441,6 +427,11 @@ pub async fn delete_photo(
     Path(id): Path<String>,
 ) -> Result<Json<PanelDetailDto>, AppError> {
     let panel = fetch_panel_row(&state.pool, &id).await?;
+    if panel.status == "archived" {
+        return Err(AppError::BadRequest(
+            "Archived panels are read-only".to_string(),
+        ));
+    }
     let now = Utc::now().to_rfc3339();
 
     sqlx::query("UPDATE panels SET photo_path = NULL, updated_at = ? WHERE id = ?")

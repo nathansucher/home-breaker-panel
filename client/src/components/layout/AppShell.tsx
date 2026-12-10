@@ -212,7 +212,6 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
 
         {activeTab === 'upgrades' && (
           <UpgradePlanner
-            key={`upgrades-${refreshNonce}`}
             onMutatedLiveData={() => setRefreshNonce((n) => n + 1)}
           />
         )}

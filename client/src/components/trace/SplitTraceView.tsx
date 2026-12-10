@@ -2,10 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Cpu,
   Layers,
-  Lock,
   Printer,
   Route,
-  Unlock,
   X,
 } from 'lucide-react';
 import { getFloor, listFloors } from '../../api/floors';
@@ -47,7 +45,6 @@ export function SplitTraceView({
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
 
   const [mobilePane, setMobilePane] = useState<'panel' | 'floor'>('panel');
-  const [readOnly, setReadOnly] = useState(true);
   const [showPrint, setShowPrint] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -249,10 +246,9 @@ export function SplitTraceView({
 
   const selectedFixture =
     allFixtures.find((f) => f.id === selectedFixtureId) ?? null;
-  const gfciChain =
-    selectedFixture && activeFloor
-      ? getUpstreamGfciChain(selectedFixture, activeFloor.fixtures)
-      : [];
+  const gfciChain = selectedFixture
+    ? getUpstreamGfciChain(selectedFixture, allFixtures)
+    : [];
 
   if (loading) {
     return (
@@ -356,19 +352,6 @@ export function SplitTraceView({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setReadOnly((r) => !r)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-              readOnly
-                ? 'border-amber-500/50 bg-amber-500/10 text-amber-500'
-                : 'border-slate-300 dark:border-slate-700'
-            }`}
-          >
-            {readOnly ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-            {readOnly ? 'Trace Lock' : 'Unlocked'}
-          </button>
-
           {activePanel && (
             <button
               type="button"
@@ -452,7 +435,7 @@ export function SplitTraceView({
             <FloorCanvas
               floor={activeFloor}
               toolMode="select"
-              readOnly={readOnly}
+              readOnly={true}
               showGrid={false}
               colorByCircuit={true}
               unassignedOnly={false}

@@ -2,6 +2,7 @@
 /server/target/
 /client/node_modules/
 /client/dist/
+*.tsbuildinfo
 
 # Persistent runtime data
 /data/

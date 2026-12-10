@@ -52,12 +52,12 @@ export function FixtureEditorModal({
     listPanels('active')
       .then((list) => {
         setPanels(list);
-        if (!selectedPanelId && list.length > 0 && !fixture?.breaker_id) {
-          setSelectedPanelId(list[0].id);
-        }
+        setSelectedPanelId((prev) =>
+          !prev && list.length > 0 && !fixture?.breaker_id ? list[0].id : prev
+        );
       })
       .catch(() => {});
-  }, [fixture?.breaker_id, selectedPanelId]);
+  }, [fixture?.breaker_id]);
 
   useEffect(() => {
     if (!selectedPanelId) {

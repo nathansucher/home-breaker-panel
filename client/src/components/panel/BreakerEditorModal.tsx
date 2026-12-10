@@ -52,7 +52,7 @@ export function BreakerEditorModal({
 
   const [geometryMode, setGeometryMode] = useState<BreakerGeometryMode>(() =>
     breaker
-      ? detectBreakerGeometryMode(breaker)
+      ? detectBreakerGeometryMode(breaker, panel)
       : panel.phase_layout === 'split_columns' && initialBusSection === 'upper'
         ? '2p_horizontal'
         : '1p_full'

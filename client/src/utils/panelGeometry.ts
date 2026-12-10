@@ -152,7 +152,10 @@ export function defaultSlotsForMode(
   }
 }
 
-export function detectBreakerGeometryMode(breaker: Breaker): BreakerGeometryMode {
+export function detectBreakerGeometryMode(
+  breaker: Breaker,
+  panel?: Pick<PanelDetail, 'column_layout' | 'total_slots'>
+): BreakerGeometryMode {
   const uniqueSlots = Array.from(new Set(breaker.slots.map((s) => s.slot_number))).sort(
     (a, b) => a - b
   );
@@ -166,8 +169,18 @@ export function detectBreakerGeometryMode(breaker: Breaker): BreakerGeometryMode
   if (breaker.slots.length === 2) {
     return 'quad_2p';
   }
-  if (uniqueSlots.length === 2 && uniqueSlots[1] - uniqueSlots[0] === 1 && uniqueSlots[0] % 2 === 1) {
-    return '2p_horizontal';
+  if (uniqueSlots.length === 2) {
+    const [s1, s2] = uniqueSlots;
+    const layout = panel?.column_layout ?? 'odd_even';
+    if (layout === 'odd_even' && s1 % 2 === 1 && s2 === s1 + 1) {
+      return '2p_horizontal';
+    }
+    if (layout === 'sequential' && panel) {
+      const half = Math.ceil(panel.total_slots / 2);
+      if (s1 <= half && s2 === s1 + half) {
+        return '2p_horizontal';
+      }
+    }
   }
   return '2p_vertical';
 }
