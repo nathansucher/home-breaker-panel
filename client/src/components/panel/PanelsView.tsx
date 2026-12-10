@@ -5,6 +5,7 @@ import {
   Flame,
   Info,
   Plus,
+  Printer,
   Settings2,
   ShieldAlert,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ import { AccessoriesDrawer } from './AccessoriesDrawer';
 import { BreakerEditorModal } from './BreakerEditorModal';
 import { PanelBoard } from './PanelBoard';
 import { PanelEditorModal } from './PanelEditorModal';
+import { PrintDirectory } from './PrintDirectory';
 
 interface PanelsViewProps {
   initialPanelId?: string | null;
@@ -35,6 +37,7 @@ export function PanelsView({
   const [error, setError] = useState<string | null>(null);
 
   const [generatorOnly, setGeneratorOnly] = useState(false);
+  const [showPrintDirectory, setShowPrintDirectory] = useState(false);
   const [showPanelModal, setShowPanelModal] = useState<'create' | 'edit' | null>(null);
   const [breakerModalState, setBreakerModalState] = useState<{
     breaker: Breaker | null;
@@ -157,6 +160,15 @@ export function PanelsView({
             >
               <Plus className="h-3.5 w-3.5" />
               Add Breaker
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPrintDirectory(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print Directory
             </button>
 
             <button
@@ -312,6 +324,13 @@ export function PanelsView({
             refreshAll(detail.id);
           }}
           onClose={() => setBreakerModalState(null)}
+        />
+      )}
+
+      {showPrintDirectory && detail && (
+        <PrintDirectory
+          panel={detail}
+          onClose={() => setShowPrintDirectory(false)}
         />
       )}
     </div>

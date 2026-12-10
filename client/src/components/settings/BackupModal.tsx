@@ -1,0 +1,138 @@
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  Download,
+  FileJson,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  BackupImportResponse,
+  downloadBackup,
+  importBackup,
+} from '../../api/searchAndBackup';
+import { ApiError } from '../../api/client';
+
+interface BackupModalProps {
+  onRestored: () => void;
+  onClose: () => void;
+}
+
+export function BackupModal({ onRestored, onClose }: BackupModalProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<BackupImportResponse | null>(null);
+
+  async function handleExport(format: 'zip' | 'json') {
+    setError(null);
+    setBusy(true);
+    try {
+      await downloadBackup(format);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Export failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImport(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    setResult(null);
+    setBusy(true);
+    try {
+      const res = await importBackup(file);
+      setResult(res);
+      onRestored();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Backup restore failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-4 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Archive className="h-5 w-5 text-amber-500" />
+            <h2 className="text-base font-semibold">Backup &amp; Restore</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="text-xs font-semibold mb-1">Export Household Data</div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
+              Download a full <code>.zip</code> archive containing all panels, breakers, floor plans, upgrades, and uploaded images, or export <code>.json</code> only.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleExport('zip')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Full Backup (.zip)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleExport('json')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              >
+                <FileJson className="h-3.5 w-3.5" />
+                Data Only (.json)
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 mb-1">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              Restore from Backup
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
+              Restoring validates schema version, slot rules, and image magic bytes atomically inside one SQLite transaction. Existing panels &amp; floors will be replaced (login credentials are preserved).
+            </p>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
+              <Upload className="h-3.5 w-3.5" />
+              {busy ? 'Restoring...' : 'Select .zip or .json Backup'}
+              <input
+                type="file"
+                accept=".zip,.json,application/zip,application/json"
+                disabled={busy}
+                className="hidden"
+                onChange={(e) => handleImport(e.target.files?.[0])}
+              />
+            </label>
+          </div>
+
+          {error && (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+              {error}
+            </div>
+          )}
+
+          {result && (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-600 dark:text-emerald-300">
+              Restored {result.counts.panels} panels, {result.counts.breakers} breakers,{' '}
+              {result.counts.floors} floors, {result.counts.rooms} rooms,{' '}
+              {result.counts.fixtures} fixtures, and {result.counts.uploads_restored} images.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

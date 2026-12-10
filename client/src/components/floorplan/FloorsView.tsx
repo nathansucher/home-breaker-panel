@@ -39,12 +39,18 @@ import { FloorEditorModal } from './FloorEditorModal';
 import { RoomEditorModal } from './RoomEditorModal';
 
 interface FloorsViewProps {
+  initialFloorId?: string | null;
+  initialSelectedFixtureId?: string | null;
   onOpenPanel?: (panelId: string, breakerId?: string | null) => void;
 }
 
-export function FloorsView({ onOpenPanel }: FloorsViewProps) {
+export function FloorsView({
+  initialFloorId = null,
+  initialSelectedFixtureId = null,
+  onOpenPanel,
+}: FloorsViewProps) {
   const [floors, setFloors] = useState<FloorSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialFloorId);
   const [detail, setDetail] = useState<FloorDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +65,9 @@ export function FloorsView({ onOpenPanel }: FloorsViewProps) {
   const [zoom, setZoom] = useState(1);
 
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
-  const [selectedFixtureId, setSelectedFixtureId] = useState<string | null>(null);
+  const [selectedFixtureId, setSelectedFixtureId] = useState<string | null>(
+    initialSelectedFixtureId
+  );
 
   const [showFloorModal, setShowFloorModal] = useState<'create' | 'edit' | null>(null);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
@@ -94,8 +102,9 @@ export function FloorsView({ onOpenPanel }: FloorsViewProps) {
   }, []);
 
   useEffect(() => {
-    refreshAll();
-  }, [refreshAll]);
+    refreshAll(initialFloorId);
+    setSelectedFixtureId(initialSelectedFixtureId);
+  }, [refreshAll, initialFloorId, initialSelectedFixtureId]);
 
   async function selectFloor(id: string) {
     setSelectedId(id);

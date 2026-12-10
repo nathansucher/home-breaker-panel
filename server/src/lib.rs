@@ -109,12 +109,15 @@ pub fn build_router(state: AppState) -> Router {
             "/fixtures/{id}",
             put(routes::fixtures::update).delete(routes::fixtures::delete),
         )
+        .route("/search", get(routes::search::search))
+        .route("/backup/export", get(routes::backup::export))
+        .route("/backup/import", post(routes::backup::import))
         .route("/uploads/{filename}", get(routes::uploads::serve))
         .layer(middleware::from_fn(csrf_middleware));
 
     let mut router = Router::new()
         .nest("/api", api_router)
-        .layer(RequestBodyLimitLayer::new(16 * 1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(50 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
 
