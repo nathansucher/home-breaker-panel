@@ -1,0 +1,999 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PhaseLeg {
+    L1,
+    L2,
+}
+
+impl std::fmt::Display for PhaseLeg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PhaseLeg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::L1 => "L1",
+            Self::L2 => "L2",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SlotClaim {
+    pub slot_number: i64,
+    pub half_slot: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ElectricalWarning {
+    pub severity: String, // "warning" | "info"
+    pub code: String,
+    pub breaker_id: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PanelValidationConfig {
+    pub status: String,
+    pub panel_role: String,
+    pub bus_type: String,
+    pub breaker_style: String,
+    pub column_layout: String,
+    pub phase_layout: String,
+    pub total_slots: i64,
+    pub split_upper_slots: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BreakerPlacementInput {
+    pub id: Option<String>,
+    pub bus_section: String,
+    pub handle_tie_group: Option<String>,
+    pub poles: i64,
+    pub amperage: Option<i64>,
+    pub circuit_voltage: Option<String>,
+    pub wire_gauge: Option<String>,
+    pub conductor_material: String,
+    pub is_grounded: String,
+    pub protection_type: String,
+    pub device_role: String,
+    pub label: String,
+    pub slots: Vec<SlotClaim>,
+}
+
+pub const VALID_PANEL_STATUSES: &[&str] = &["active", "planned", "archived"];
+pub const VALID_PANEL_ROLES: &[&str] = &["main_service", "subpanel", "meter_main"];
+pub const VALID_BUS_TYPES: &[&str] = &["main_breaker", "main_lug", "split_bus"];
+pub const VALID_BREAKER_STYLES: &[&str] = &["toggle", "pushmatic"];
+pub const VALID_COLUMN_LAYOUTS: &[&str] = &["odd_even", "sequential", "single"];
+pub const VALID_PHASE_LAYOUTS: &[&str] =
+    &["alternating_rows", "split_columns", "alternating_single"];
+pub const VALID_BUS_SECTIONS: &[&str] = &["main", "upper", "lower"];
+pub const VALID_PROTECTION_TYPES: &[&str] = &["standard", "gfci", "afci", "dual", "gfep"];
+pub const VALID_DEVICE_ROLES: &[&str] = &[
+    "branch",
+    "surge_protector",
+    "subpanel_feeder",
+    "lower_bus_main",
+    "generator_interlock",
+    "solar_backfeed",
+    "battery_inverter",
+    "spare",
+    "blank",
+];
+pub const VALID_CIRCUIT_VOLTAGES: &[&str] = &["120V", "240V", "120/240V"];
+pub const VALID_CONDUCTOR_MATERIALS: &[&str] = &["copper", "aluminum", "copper_clad", "unknown"];
+pub const VALID_GROUNDED_STATES: &[&str] = &["yes", "no", "unknown"];
+
+pub fn slot_phase_leg(
+    slot_number: i64,
+    column_layout: &str,
+    phase_layout: &str,
+    total_slots: i64,
+) -> PhaseLeg {
+    match phase_layout {
+        "alternating_single" => {
+            if slot_number % 2 == 1 {
+                PhaseLeg::L1
+            } else {
+                PhaseLeg::L2
+            }
+        }
+        "split_columns" => match column_layout {
+            "odd_even" => {
+                if slot_number % 2 == 1 {
+                    PhaseLeg::L1
+                } else {
+                    PhaseLeg::L2
+                }
+            }
+            "sequential" => {
+                let half = (total_slots + 1) / 2;
+                if slot_number <= half {
+                    PhaseLeg::L1
+                } else {
+                    PhaseLeg::L2
+                }
+            }
+            _ => {
+                if slot_number % 2 == 1 {
+                    PhaseLeg::L1
+                } else {
+                    PhaseLeg::L2
+                }
+            }
+        },
+        // alternating_rows (default modern panel)
+        _ => match column_layout {
+            "odd_even" => {
+                let row = (slot_number - 1) / 2;
+                if row % 2 == 0 {
+                    PhaseLeg::L1
+                } else {
+                    PhaseLeg::L2
+                }
+            }
+            "sequential" => {
+                let half = (total_slots + 1) / 2;
+                let row = (slot_number - 1) % half;
+                if row % 2 == 0 {
+                    PhaseLeg::L1
+                } else {
+                    PhaseLeg::L2
+                }
+            }
+            _ => {
+                if slot_number % 2 == 1 {
+                    PhaseLeg::L1
+                } else {
+                    PhaseLeg::L2
+                }
+            }
+        },
+    }
+}
+
+pub fn validate_panel_config(cfg: &PanelValidationConfig) -> Result<(), AppError> {
+    if !VALID_PANEL_STATUSES.contains(&cfg.status.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid panel status '{}'",
+            cfg.status
+        )));
+    }
+    if !VALID_PANEL_ROLES.contains(&cfg.panel_role.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid panel_role '{}'",
+            cfg.panel_role
+        )));
+    }
+    if !VALID_BUS_TYPES.contains(&cfg.bus_type.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid bus_type '{}'",
+            cfg.bus_type
+        )));
+    }
+    if !VALID_BREAKER_STYLES.contains(&cfg.breaker_style.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid breaker_style '{}'",
+            cfg.breaker_style
+        )));
+    }
+    if !VALID_COLUMN_LAYOUTS.contains(&cfg.column_layout.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid column_layout '{}'",
+            cfg.column_layout
+        )));
+    }
+    if !VALID_PHASE_LAYOUTS.contains(&cfg.phase_layout.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid phase_layout '{}'",
+            cfg.phase_layout
+        )));
+    }
+
+    if cfg.total_slots < 1 || cfg.total_slots > 120 {
+        return Err(AppError::BadRequest(
+            "total_slots must be between 1 and 120".to_string(),
+        ));
+    }
+
+    if cfg.column_layout != "single" && cfg.total_slots % 2 != 0 {
+        return Err(AppError::BadRequest(
+            "2-column panels must have an even total_slots count".to_string(),
+        ));
+    }
+
+    if cfg.column_layout == "single" && cfg.phase_layout != "alternating_single" {
+        return Err(AppError::BadRequest(
+            "Single-column panels must use phase_layout 'alternating_single'".to_string(),
+        ));
+    }
+
+    if cfg.column_layout != "single"
+        && !matches!(
+            cfg.phase_layout.as_str(),
+            "alternating_rows" | "split_columns"
+        )
+    {
+        return Err(AppError::BadRequest(
+            "2-column panels must use 'alternating_rows' or 'split_columns' phase_layout"
+                .to_string(),
+        ));
+    }
+
+    if cfg.bus_type == "split_bus" {
+        if cfg.column_layout != "odd_even" {
+            return Err(AppError::BadRequest(
+                "split_bus panels require column_layout 'odd_even'".to_string(),
+            ));
+        }
+        let Some(upper) = cfg.split_upper_slots else {
+            return Err(AppError::BadRequest(
+                "split_bus panels require split_upper_slots".to_string(),
+            ));
+        };
+        if upper <= 0 || upper >= cfg.total_slots || upper % 2 != 0 {
+            return Err(AppError::BadRequest(
+                "split_upper_slots must be a positive even number strictly less than total_slots"
+                    .to_string(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+pub fn validate_breaker_placement(
+    panel: &PanelValidationConfig,
+    candidate: &BreakerPlacementInput,
+    existing: &[BreakerPlacementInput],
+    exclude_breaker_id: Option<&str>,
+) -> Result<(), AppError> {
+    validate_breaker_enums(candidate)?;
+
+    if candidate.slots.is_empty() {
+        return Err(AppError::BadRequest(
+            "Breaker must claim at least one slot".to_string(),
+        ));
+    }
+
+    // Deduplicate check & slot bounds
+    let mut seen_claims: HashSet<(i64, String)> = HashSet::new();
+    for claim in &candidate.slots {
+        if claim.half_slot != "A" && claim.half_slot != "B" {
+            return Err(AppError::BadRequest(format!(
+                "Invalid half_slot '{}': must be 'A' or 'B'",
+                claim.half_slot
+            )));
+        }
+        if claim.slot_number < 1 || claim.slot_number > panel.total_slots {
+            return Err(AppError::BadRequest(format!(
+                "Slot {} is out of bounds (1..={})",
+                claim.slot_number, panel.total_slots
+            )));
+        }
+        if !seen_claims.insert((claim.slot_number, claim.half_slot.clone())) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate slot claim {}{}",
+                claim.slot_number, claim.half_slot
+            )));
+        }
+    }
+
+    // Split-bus section rules
+    if panel.bus_type == "split_bus" {
+        let upper_max = panel.split_upper_slots.unwrap_or(0);
+        match candidate.bus_section.as_str() {
+            "upper" => {
+                for claim in &candidate.slots {
+                    if claim.slot_number > upper_max {
+                        return Err(AppError::BadRequest(format!(
+                            "Upper bus breaker slot {} exceeds split_upper_slots ({})",
+                            claim.slot_number, upper_max
+                        )));
+                    }
+                }
+            }
+            "lower" => {
+                for claim in &candidate.slots {
+                    if claim.slot_number <= upper_max {
+                        return Err(AppError::BadRequest(format!(
+                            "Lower bus breaker slot {} falls inside upper bus section (1..={})",
+                            claim.slot_number, upper_max
+                        )));
+                    }
+                }
+            }
+            other => {
+                return Err(AppError::BadRequest(format!(
+                    "split_bus panels require bus_section 'upper' or 'lower', got '{other}'"
+                )));
+            }
+        }
+    } else if candidate.bus_section != "main" {
+        return Err(AppError::BadRequest(
+            "Non-split-bus panels must use bus_section 'main'".to_string(),
+        ));
+    }
+
+    if candidate.device_role == "lower_bus_main" {
+        if panel.bus_type != "split_bus" || candidate.bus_section != "upper" {
+            return Err(AppError::BadRequest(
+                "lower_bus_main can only be placed in the upper section of a split_bus panel"
+                    .to_string(),
+            ));
+        }
+        let has_other_lower_main = existing.iter().any(|b| {
+            b.id.as_deref() != exclude_breaker_id && b.device_role == "lower_bus_main"
+        });
+        if has_other_lower_main {
+            return Err(AppError::Conflict(
+                "This split-bus panel already has a designated lower_bus_main breaker".to_string(),
+            ));
+        }
+    }
+
+    // Geometry & pole validation
+    validate_breaker_geometry(panel, candidate)?;
+
+    // Slot collision check against existing breakers
+    let mut existing_claims: HashMap<(i64, &str), &str> = HashMap::new();
+    for b in existing {
+        if b.id.as_deref() == exclude_breaker_id {
+            continue;
+        }
+        let name = if b.label.trim().is_empty() {
+            "existing breaker"
+        } else {
+            b.label.as_str()
+        };
+        for s in &b.slots {
+            existing_claims.insert((s.slot_number, s.half_slot.as_str()), name);
+        }
+    }
+
+    let mut collisions: Vec<String> = Vec::new();
+    for claim in &candidate.slots {
+        if let Some(other_label) =
+            existing_claims.get(&(claim.slot_number, claim.half_slot.as_str()))
+        {
+            collisions.push(format!(
+                "{}{} ({})",
+                claim.slot_number, claim.half_slot, other_label
+            ));
+        }
+    }
+
+    if !collisions.is_empty() {
+        collisions.sort();
+        return Err(AppError::Conflict(format!(
+            "Slot collision at: {}",
+            collisions.join(", ")
+        )));
+    }
+
+    Ok(())
+}
+
+pub fn validate_panel_resize(
+    new_cfg: &PanelValidationConfig,
+    existing: &[BreakerPlacementInput],
+) -> Result<(), AppError> {
+    validate_panel_config(new_cfg)?;
+
+    let mut invalid_details: Vec<String> = Vec::new();
+    for b in existing {
+        let mut adjusted = b.clone();
+        if new_cfg.bus_type != "split_bus" {
+            adjusted.bus_section = "main".to_string();
+        } else if adjusted.bus_section == "main" {
+            let upper_max = new_cfg.split_upper_slots.unwrap_or(0);
+            let all_upper = adjusted.slots.iter().all(|s| s.slot_number <= upper_max);
+            adjusted.bus_section = if all_upper {
+                "upper".to_string()
+            } else {
+                "lower".to_string()
+            };
+        }
+
+        if let Err(err) =
+            validate_breaker_placement(new_cfg, &adjusted, &[], adjusted.id.as_deref())
+        {
+            let slots_str = adjusted
+                .slots
+                .iter()
+                .map(|s| format!("{}{}", s.slot_number, s.half_slot))
+                .collect::<Vec<_>>()
+                .join(",");
+            let label = if adjusted.label.trim().is_empty() {
+                "Unnamed"
+            } else {
+                adjusted.label.trim()
+            };
+            invalid_details.push(format!("{label} [slots {slots_str}]: {err}"));
+        }
+    }
+
+    if !invalid_details.is_empty() {
+        return Err(AppError::Conflict(format!(
+            "Panel layout change conflicts with existing breakers: {}",
+            invalid_details.join("; ")
+        )));
+    }
+
+    Ok(())
+}
+
+fn validate_breaker_enums(candidate: &BreakerPlacementInput) -> Result<(), AppError> {
+    if !VALID_BUS_SECTIONS.contains(&candidate.bus_section.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid bus_section '{}'",
+            candidate.bus_section
+        )));
+    }
+    if !(1..=3).contains(&candidate.poles) {
+        return Err(AppError::BadRequest(
+            "poles must be 1, 2, or 3".to_string(),
+        ));
+    }
+    if let Some(amp) = candidate.amperage
+        && !(1..=1000).contains(&amp)
+    {
+        return Err(AppError::BadRequest(
+            "amperage must be between 1 and 1000".to_string(),
+        ));
+    }
+    if let Some(v) = candidate.circuit_voltage.as_deref()
+        && !VALID_CIRCUIT_VOLTAGES.contains(&v)
+    {
+        return Err(AppError::BadRequest(format!(
+            "Invalid circuit_voltage '{v}'"
+        )));
+    }
+    if !VALID_CONDUCTOR_MATERIALS.contains(&candidate.conductor_material.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid conductor_material '{}'",
+            candidate.conductor_material
+        )));
+    }
+    if !VALID_GROUNDED_STATES.contains(&candidate.is_grounded.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid is_grounded '{}'",
+            candidate.is_grounded
+        )));
+    }
+    if !VALID_PROTECTION_TYPES.contains(&candidate.protection_type.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid protection_type '{}'",
+            candidate.protection_type
+        )));
+    }
+    if !VALID_DEVICE_ROLES.contains(&candidate.device_role.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid device_role '{}'",
+            candidate.device_role
+        )));
+    }
+    Ok(())
+}
+
+fn validate_breaker_geometry(
+    panel: &PanelValidationConfig,
+    candidate: &BreakerPlacementInput,
+) -> Result<(), AppError> {
+    // Group half-slots by slot_number
+    let mut by_slot: BTreeMap<i64, Vec<&str>> = BTreeMap::new();
+    for c in &candidate.slots {
+        by_slot.entry(c.slot_number).or_default().push(&c.half_slot);
+    }
+
+    let slot_nums: Vec<i64> = by_slot.keys().copied().collect();
+    let is_filler_or_spare = matches!(candidate.device_role.as_str(), "blank" | "spare");
+
+    match candidate.poles {
+        1 => {
+            if slot_nums.len() != 1 {
+                return Err(AppError::BadRequest(
+                    "1-pole breakers can only occupy a single slot".to_string(),
+                ));
+            }
+        }
+        2 => {
+            if slot_nums.len() != 2 {
+                return Err(AppError::BadRequest(
+                    "2-pole breakers must span 2 slots".to_string(),
+                ));
+            }
+            let s1 = slot_nums[0];
+            let s2 = slot_nums[1];
+            let c1 = by_slot[&s1].len();
+            let c2 = by_slot[&s2].len();
+
+            if c1 == 2 && c2 == 2 {
+                // Full-height 2-pole breaker across 2 slots (vertical OR horizontal depending on phase_layout)
+                let vertical_ok = is_vertically_adjacent(
+                    s1,
+                    s2,
+                    &panel.column_layout,
+                    panel.total_slots,
+                );
+                let horizontal_ok = is_horizontally_adjacent(
+                    s1,
+                    s2,
+                    &panel.column_layout,
+                    panel.total_slots,
+                );
+
+                match panel.phase_layout.as_str() {
+                    "split_columns" => {
+                        if !horizontal_ok && !vertical_ok {
+                            return Err(AppError::BadRequest(format!(
+                                "2-pole slots {s1} and {s2} are not adjacent"
+                            )));
+                        }
+                    }
+                    _ => {
+                        if !vertical_ok {
+                            return Err(AppError::BadRequest(format!(
+                                "2-pole breaker in {} layout must span vertically adjacent slots in the same column (got {s1} and {s2})",
+                                panel.phase_layout
+                            )));
+                        }
+                    }
+                }
+            } else if c1 == 1 && c2 == 1 {
+                // Quad inner/outer 2-pole breaker: must be vertically adjacent in the same column
+                if !is_vertically_adjacent(s1, s2, &panel.column_layout, panel.total_slots) {
+                    return Err(AppError::BadRequest(format!(
+                        "Quad 2-pole half-slots ({s1} and {s2}) must be vertically adjacent in the same column"
+                    )));
+                }
+            } else {
+                return Err(AppError::BadRequest(
+                    "2-pole breaker must claim either both halves of 2 slots or 1 half-slot on each of 2 adjacent slots (quad)".to_string(),
+                ));
+            }
+
+            if !is_filler_or_spare {
+                let leg1 = slot_phase_leg(
+                    s1,
+                    &panel.column_layout,
+                    &panel.phase_layout,
+                    panel.total_slots,
+                );
+                let leg2 = slot_phase_leg(
+                    s2,
+                    &panel.column_layout,
+                    &panel.phase_layout,
+                    panel.total_slots,
+                );
+                if leg1 == leg2 {
+                    return Err(AppError::BadRequest(format!(
+                        "2-pole breaker slots {s1} and {s2} are both on phase {leg1}; a 240V breaker/SPD must span both L1 and L2"
+                    )));
+                }
+            }
+        }
+        3 => {
+            if slot_nums.len() != 3 || by_slot.values().any(|v| v.len() != 2) {
+                return Err(AppError::BadRequest(
+                    "3-pole breakers must claim 3 full vertically adjacent slots".to_string(),
+                ));
+            }
+            if !is_vertically_adjacent(
+                slot_nums[0],
+                slot_nums[1],
+                &panel.column_layout,
+                panel.total_slots,
+            ) || !is_vertically_adjacent(
+                slot_nums[1],
+                slot_nums[2],
+                &panel.column_layout,
+                panel.total_slots,
+            ) {
+                return Err(AppError::BadRequest(
+                    "3-pole breaker slots must be vertically adjacent in the same column"
+                        .to_string(),
+                ));
+            }
+        }
+        _ => unreachable!(),
+    }
+
+    Ok(())
+}
+
+fn is_vertically_adjacent(s1: i64, s2: i64, column_layout: &str, total_slots: i64) -> bool {
+    match column_layout {
+        "odd_even" => s2 == s1 + 2 && (s1 % 2 == s2 % 2),
+        "sequential" => {
+            let half = (total_slots + 1) / 2;
+            s2 == s1 + 1 && ((s1 <= half && s2 <= half) || (s1 > half && s2 > half))
+        }
+        "single" => s2 == s1 + 1,
+        _ => false,
+    }
+}
+
+fn is_horizontally_adjacent(s1: i64, s2: i64, column_layout: &str, total_slots: i64) -> bool {
+    match column_layout {
+        "odd_even" => s1 % 2 == 1 && s2 == s1 + 1,
+        "sequential" => {
+            let half = (total_slots + 1) / 2;
+            s1 <= half && s2 == s1 + half
+        }
+        _ => false,
+    }
+}
+
+pub fn compute_panel_warnings(
+    panel: &PanelValidationConfig,
+    breakers: &[BreakerPlacementInput],
+) -> Vec<ElectricalWarning> {
+    let mut warnings = Vec::new();
+
+    // 1. Split-bus "Rule of Six" & generator interlock warnings
+    if panel.bus_type == "split_bus" {
+        let upper_disconnects = breakers
+            .iter()
+            .filter(|b| {
+                b.bus_section == "upper" && !matches!(b.device_role.as_str(), "blank" | "spare")
+            })
+            .count();
+        if upper_disconnects > 6 {
+            warnings.push(ElectricalWarning {
+                severity: "warning".to_string(),
+                code: "split_bus_rule_of_six".to_string(),
+                breaker_id: None,
+                message: format!(
+                    "Split-bus upper section has {upper_disconnects} disconnects (NEC 'Rule of Six' allows at most 6)."
+                ),
+            });
+        }
+    }
+
+    // 2. Per-breaker conductor, Pushmatic hardware, and interlock checks
+    for b in breakers {
+        if matches!(b.device_role.as_str(), "blank" | "spare") {
+            continue;
+        }
+        let label = if b.label.trim().is_empty() {
+            "Unnamed breaker"
+        } else {
+            b.label.trim()
+        };
+
+        if b.device_role == "generator_interlock" && panel.bus_type == "split_bus" {
+            warnings.push(ElectricalWarning {
+                severity: "warning".to_string(),
+                code: "split_bus_interlock".to_string(),
+                breaker_id: b.id.clone(),
+                message: format!(
+                    "{label}: Standard mechanical generator interlocks are generally incompatible with split-bus panels lacking a single main breaker."
+                ),
+            });
+        }
+
+        if panel.breaker_style == "pushmatic" {
+            if b.device_role == "surge_protector" {
+                warnings.push(ElectricalWarning {
+                    severity: "info".to_string(),
+                    code: "pushmatic_no_plugon_spd".to_string(),
+                    breaker_id: b.id.clone(),
+                    message: format!(
+                        "{label}: Bulldog Pushmatic panels have no plug-on SPD; track external SPDs under Panel Accessories linked to a 2-pole breaker."
+                    ),
+                });
+            }
+            if matches!(
+                b.protection_type.as_str(),
+                "gfci" | "afci" | "dual"
+            ) {
+                warnings.push(ElectricalWarning {
+                    severity: "info".to_string(),
+                    code: "pushmatic_no_gfci_breaker".to_string(),
+                    breaker_id: b.id.clone(),
+                    message: format!(
+                        "{label}: Bulldog Pushmatic panels lack native GFCI/AFCI breakers; protection is typically via a dead-front GFCI or upstream GFCI receptacle."
+                    ),
+                });
+            }
+        }
+
+        if let (Some(amp), Some(gauge)) = (b.amperage, b.wire_gauge.as_deref()) {
+            let max_amp = match (gauge, b.conductor_material.as_str()) {
+                ("14 AWG", "aluminum") => Some(0),
+                ("14 AWG", _) => Some(15),
+                ("12 AWG", "aluminum") => Some(15),
+                ("12 AWG", _) => Some(20),
+                ("10 AWG", "aluminum") => Some(25),
+                ("10 AWG", _) => Some(30),
+                ("8 AWG", "aluminum") => Some(40),
+                ("8 AWG", _) => Some(50),
+                ("6 AWG", "aluminum") => Some(50),
+                ("6 AWG", _) => Some(65),
+                _ => None,
+            };
+
+            if let Some(limit) = max_amp {
+                if limit == 0 {
+                    warnings.push(ElectricalWarning {
+                        severity: "warning".to_string(),
+                        code: "aluminum_branch_wire".to_string(),
+                        breaker_id: b.id.clone(),
+                        message: format!(
+                            "{label}: 14 AWG aluminum branch wiring is non-standard and requires qualified evaluation."
+                        ),
+                    });
+                } else if amp > limit {
+                    warnings.push(ElectricalWarning {
+                        severity: "warning".to_string(),
+                        code: "overfused_conductor".to_string(),
+                        breaker_id: b.id.clone(),
+                        message: format!(
+                            "{label}: {amp}A breaker exceeds typical NEC ampacity ({limit}A) for {gauge} ({}) wire.",
+                            b.conductor_material
+                        ),
+                    });
+                }
+            }
+
+            if b.conductor_material == "aluminum" && matches!(gauge, "12 AWG" | "10 AWG") {
+                warnings.push(ElectricalWarning {
+                    severity: "info".to_string(),
+                    code: "aluminum_branch_caution".to_string(),
+                    breaker_id: b.id.clone(),
+                    message: format!(
+                        "{label}: Aluminum {gauge} branch circuit — ensure CO/ALR devices or approved Al/Cu connectors are used."
+                    ),
+                });
+            }
+        }
+    }
+
+    // 3. MWBC (handle_tie_group) same-leg check
+    let mut tie_groups: HashMap<&str, Vec<&BreakerPlacementInput>> = HashMap::new();
+    for b in breakers {
+        if let Some(group) = b.handle_tie_group.as_deref().map(str::trim)
+            && !group.is_empty()
+        {
+            tie_groups.entry(group).or_default().push(b);
+        }
+    }
+
+    for (group, members) in tie_groups {
+        if members.len() >= 2 {
+            let mut legs: HashSet<PhaseLeg> = HashSet::new();
+            for m in &members {
+                for s in &m.slots {
+                    legs.insert(slot_phase_leg(
+                        s.slot_number,
+                        &panel.column_layout,
+                        &panel.phase_layout,
+                        panel.total_slots,
+                    ));
+                }
+            }
+            if legs.len() == 1 {
+                let leg = legs.into_iter().next().unwrap();
+                warnings.push(ElectricalWarning {
+                    severity: "warning".to_string(),
+                    code: "mwbc_same_leg".to_string(),
+                    breaker_id: members[0].id.clone(),
+                    message: format!(
+                        "MWBC handle-tie group '{group}' lands only on phase {leg} — shared neutral will carry double current unless moved to opposite legs (L1 & L2)."
+                    ),
+                });
+            }
+        }
+    }
+
+    warnings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bulldog_panel() -> PanelValidationConfig {
+        PanelValidationConfig {
+            status: "active".to_string(),
+            panel_role: "main_service".to_string(),
+            bus_type: "split_bus".to_string(),
+            breaker_style: "pushmatic".to_string(),
+            column_layout: "odd_even".to_string(),
+            phase_layout: "split_columns".to_string(),
+            total_slots: 20,
+            split_upper_slots: Some(8),
+        }
+    }
+
+    fn modern_panel() -> PanelValidationConfig {
+        PanelValidationConfig {
+            status: "active".to_string(),
+            panel_role: "main_service".to_string(),
+            bus_type: "main_breaker".to_string(),
+            breaker_style: "toggle".to_string(),
+            column_layout: "odd_even".to_string(),
+            phase_layout: "alternating_rows".to_string(),
+            total_slots: 40,
+            split_upper_slots: None,
+        }
+    }
+
+    fn full_slots(nums: &[i64]) -> Vec<SlotClaim> {
+        nums.iter()
+            .flat_map(|&n| {
+                [
+                    SlotClaim {
+                        slot_number: n,
+                        half_slot: "A".to_string(),
+                    },
+                    SlotClaim {
+                        slot_number: n,
+                        half_slot: "B".to_string(),
+                    },
+                ]
+            })
+            .collect()
+    }
+
+    fn mk_breaker(id: &str, poles: i64, slots: Vec<SlotClaim>) -> BreakerPlacementInput {
+        BreakerPlacementInput {
+            id: Some(id.to_string()),
+            bus_section: "main".to_string(),
+            handle_tie_group: None,
+            poles,
+            amperage: Some(20),
+            circuit_voltage: Some(if poles == 2 {
+                "240V".to_string()
+            } else {
+                "120V".to_string()
+            }),
+            wire_gauge: Some("12 AWG".to_string()),
+            conductor_material: "copper".to_string(),
+            is_grounded: "yes".to_string(),
+            protection_type: "standard".to_string(),
+            device_role: "branch".to_string(),
+            label: format!("Breaker {id}"),
+            slots,
+        }
+    }
+
+    #[test]
+    fn phase_legs_match_modern_and_bulldog_layouts() {
+        // Modern odd_even alternating_rows: 1,2 = L1; 3,4 = L2; 5,6 = L1
+        assert_eq!(
+            slot_phase_leg(1, "odd_even", "alternating_rows", 40),
+            PhaseLeg::L1
+        );
+        assert_eq!(
+            slot_phase_leg(2, "odd_even", "alternating_rows", 40),
+            PhaseLeg::L1
+        );
+        assert_eq!(
+            slot_phase_leg(3, "odd_even", "alternating_rows", 40),
+            PhaseLeg::L2
+        );
+        assert_eq!(
+            slot_phase_leg(4, "odd_even", "alternating_rows", 40),
+            PhaseLeg::L2
+        );
+
+        // Bulldog Pushmatic split_columns: odds (left) = L1, evens (right) = L2
+        assert_eq!(
+            slot_phase_leg(1, "odd_even", "split_columns", 20),
+            PhaseLeg::L1
+        );
+        assert_eq!(
+            slot_phase_leg(3, "odd_even", "split_columns", 20),
+            PhaseLeg::L1
+        );
+        assert_eq!(
+            slot_phase_leg(2, "odd_even", "split_columns", 20),
+            PhaseLeg::L2
+        );
+        assert_eq!(
+            slot_phase_leg(4, "odd_even", "split_columns", 20),
+            PhaseLeg::L2
+        );
+    }
+
+    #[test]
+    fn bulldog_horizontal_2pole_succeeds_and_vertical_2pole_same_leg_fails() {
+        let panel = bulldog_panel();
+
+        // Horizontal 1 & 2 spans L1 + L2
+        let mut upper_main = mk_breaker("u1", 2, full_slots(&[1, 2]));
+        upper_main.bus_section = "upper".to_string();
+        upper_main.device_role = "lower_bus_main".to_string();
+        assert!(validate_breaker_placement(&panel, &upper_main, &[], None).is_ok());
+
+        // Vertical 1 & 3 on Bulldog split_columns hits L1 + L1 -> rejected
+        let mut bad_vert = mk_breaker("u2", 2, full_slots(&[1, 3]));
+        bad_vert.bus_section = "upper".to_string();
+        assert!(validate_breaker_placement(&panel, &bad_vert, &[], None).is_err());
+    }
+
+    #[test]
+    fn modern_vertical_2pole_and_quad_and_tandem_work_and_collide_properly() {
+        let panel = modern_panel();
+
+        // Quad outer 1A & 3B + quad inner 1B & 3A
+        let quad_outer_a = mk_breaker(
+            "q1",
+            1,
+            vec![SlotClaim {
+                slot_number: 1,
+                half_slot: "A".to_string(),
+            }],
+        );
+        let quad_inner = mk_breaker(
+            "q2",
+            2,
+            vec![
+                SlotClaim {
+                    slot_number: 1,
+                    half_slot: "B".to_string(),
+                },
+                SlotClaim {
+                    slot_number: 3,
+                    half_slot: "A".to_string(),
+                },
+            ],
+        );
+        let quad_outer_b = mk_breaker(
+            "q3",
+            1,
+            vec![SlotClaim {
+                slot_number: 3,
+                half_slot: "B".to_string(),
+            }],
+        );
+
+        assert!(validate_breaker_placement(&panel, &quad_inner, &[quad_outer_a.clone()], None).is_ok());
+        assert!(
+            validate_breaker_placement(
+                &panel,
+                &quad_outer_b,
+                &[quad_outer_a.clone(), quad_inner.clone()],
+                None
+            )
+            .is_ok()
+        );
+
+        // Collision on 1B
+        let colliding = mk_breaker("c1", 1, full_slots(&[1]));
+        let err =
+            validate_breaker_placement(&panel, &colliding, &[quad_outer_a, quad_inner], None)
+                .unwrap_err();
+        assert!(matches!(err, AppError::Conflict(_)));
+
+        // Modern horizontal 1 & 2 is same-leg L1 -> rejected
+        let bad_horiz = mk_breaker("h1", 2, full_slots(&[1, 2]));
+        assert!(validate_breaker_placement(&panel, &bad_horiz, &[], None).is_err());
+    }
+
+    #[test]
+    fn warnings_catch_overfused_wire_and_same_leg_mwbc() {
+        let panel = modern_panel();
+        let mut b1 = mk_breaker("b1", 1, full_slots(&[1]));
+        b1.amperage = Some(20);
+        b1.wire_gauge = Some("14 AWG".to_string());
+        b1.handle_tie_group = Some("kit-mwbc".to_string());
+
+        let mut b2 = mk_breaker("b2", 1, full_slots(&[2]));
+        b2.handle_tie_group = Some("kit-mwbc".to_string());
+
+        let warnings = compute_panel_warnings(&panel, &[b1, b2]);
+        assert!(warnings.iter().any(|w| w.code == "overfused_conductor"));
+        assert!(warnings.iter().any(|w| w.code == "mwbc_same_leg"));
+    }
+}
