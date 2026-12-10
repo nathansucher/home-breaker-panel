@@ -1,0 +1,75 @@
+pub mod auth;
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod routes;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::middleware;
+use axum::routing::{get, post};
+use axum::Router;
+use sqlx::SqlitePool;
+use tokio::sync::Semaphore;
+use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
+
+use crate::auth::csrf::csrf_middleware;
+use crate::auth::rate_limit::RateLimiter;
+use crate::config::Config;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: SqlitePool,
+    pub config: Config,
+    pub rate_limiter: Arc<RateLimiter>,
+    pub hash_semaphore: Arc<Semaphore>,
+}
+
+impl AppState {
+    pub fn new(pool: SqlitePool, config: Config) -> Self {
+        Self::with_rate_limit(pool, config, 5, Duration::from_secs(60))
+    }
+
+    pub fn with_rate_limit(
+        pool: SqlitePool,
+        config: Config,
+        max_attempts: usize,
+        window: Duration,
+    ) -> Self {
+        Self {
+            pool,
+            config,
+            rate_limiter: Arc::new(RateLimiter::new(max_attempts, window)),
+            hash_semaphore: Arc::new(Semaphore::new(4)),
+        }
+    }
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let api_router = Router::new()
+        .route("/health", get(routes::health::health))
+        .route("/auth/status", get(routes::auth::status))
+        .route("/auth/setup", post(routes::auth::setup))
+        .route("/auth/login", post(routes::auth::login))
+        .route("/auth/logout", post(routes::auth::logout))
+        .route("/auth/password", post(routes::auth::change_password))
+        .layer(middleware::from_fn(csrf_middleware));
+
+    let mut router = Router::new()
+        .nest("/api", api_router)
+        .layer(RequestBodyLimitLayer::new(16 * 1024 * 1024))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state.clone());
+
+    let static_dir = &state.config.static_dir;
+    if static_dir.is_dir() {
+        let index_file = static_dir.join("index.html");
+        let serve_dir = ServeDir::new(static_dir).fallback(ServeFile::new(index_file));
+        router = router.fallback_service(serve_dir);
+    }
+
+    router
+}

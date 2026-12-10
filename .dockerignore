@@ -1,0 +1,11 @@
+.git/
+server/target/
+client/node_modules/
+client/dist/
+data/
+.DS_Store
+PLAN.md
+*.db
+*.db-shm
+*.db-wal
+.env

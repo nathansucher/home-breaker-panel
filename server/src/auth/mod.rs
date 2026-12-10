@@ -1,0 +1,312 @@
+pub mod csrf;
+pub mod rate_limit;
+
+use std::sync::Arc;
+
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::Argon2;
+use rand::rngs::OsRng;
+use rand::RngCore;
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use axum::http::HeaderMap;
+use axum_extra::extract::cookie::CookieJar;
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use sha2::{Digest, Sha256};
+use sqlx::{FromRow, SqlitePool};
+use tokio::sync::Semaphore;
+
+use crate::config::{Config, CookieSecureMode};
+use crate::error::AppError;
+use crate::AppState;
+
+pub const SESSION_COOKIE_NAME: &str = "hbp_session";
+pub const SESSION_HOURS_DEFAULT: i64 = 24;
+pub const SESSION_DAYS_REMEMBER: i64 = 30;
+pub const MIN_PASSWORD_LEN: usize = 8;
+pub const MAX_USERNAME_LEN: usize = 64;
+
+#[derive(Debug, Clone)]
+pub struct AuthSession {
+    pub user_id: i64,
+    pub username: String,
+    pub token_hash: String,
+}
+
+#[derive(Debug, FromRow)]
+struct SessionLookupRow {
+    user_id: i64,
+    username: String,
+    expires_at: String,
+}
+
+#[derive(Debug, FromRow)]
+struct UserCountRow {
+    count: i64,
+}
+
+impl FromRequestParts<AppState> for AuthSession {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let jar = CookieJar::from_headers(&parts.headers);
+        let token = jar
+            .get(SESSION_COOKIE_NAME)
+            .map(|c| c.value().trim().to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| AppError::Unauthorized("Authentication required".to_string()))?;
+
+        lookup_session(&state.pool, &token)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized("Invalid or expired session".to_string()))
+    }
+}
+
+pub async fn lookup_optional_session(
+    headers: &HeaderMap,
+    pool: &SqlitePool,
+) -> Result<Option<AuthSession>, AppError> {
+    let jar = CookieJar::from_headers(headers);
+    let Some(token) = jar
+        .get(SESSION_COOKIE_NAME)
+        .map(|c| c.value().trim().to_string())
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(None);
+    };
+
+    lookup_session(pool, &token).await
+}
+
+async fn lookup_session(pool: &SqlitePool, raw_token: &str) -> Result<Option<AuthSession>, AppError> {
+    let token_hash = hash_token(raw_token);
+    let row = sqlx::query_as::<_, SessionLookupRow>(
+        r#"
+        SELECT s.user_id, u.username, s.expires_at
+        FROM auth_sessions s
+        JOIN auth_user u ON u.id = s.user_id
+        WHERE s.token_hash = ?
+        "#,
+    )
+    .bind(&token_hash)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    let expires_at = DateTime::parse_from_rfc3339(&row.expires_at)
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|_| Utc::now() - ChronoDuration::seconds(1));
+
+    if expires_at <= Utc::now() {
+        let _ = sqlx::query("DELETE FROM auth_sessions WHERE token_hash = ?")
+            .bind(&token_hash)
+            .execute(pool)
+            .await;
+        return Ok(None);
+    }
+
+    Ok(Some(AuthSession {
+        user_id: row.user_id,
+        username: row.username,
+        token_hash,
+    }))
+}
+
+pub async fn hash_password(
+    password: String,
+    semaphore: Arc<Semaphore>,
+) -> Result<String, AppError> {
+    let _permit = semaphore
+        .acquire_owned()
+        .await
+        .map_err(|e| AppError::Internal(Box::new(e)))?;
+
+    tokio::task::spawn_blocking(move || {
+        let salt = SaltString::generate(&mut OsRng);
+        let argon2 = Argon2::default();
+        argon2
+            .hash_password(password.as_bytes(), &salt)
+            .map(|hash| hash.to_string())
+            .map_err(|e| AppError::BadRequest(format!("Failed to hash password: {e}")))
+    })
+    .await
+    .map_err(AppError::internal)?
+}
+
+pub async fn verify_password(
+    password: String,
+    password_hash: String,
+    semaphore: Arc<Semaphore>,
+) -> Result<bool, AppError> {
+    let _permit = semaphore
+        .acquire_owned()
+        .await
+        .map_err(|e| AppError::Internal(Box::new(e)))?;
+
+    tokio::task::spawn_blocking(move || {
+        let parsed = match PasswordHash::new(&password_hash) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok()
+    })
+    .await
+    .map_err(AppError::internal)
+}
+
+pub fn generate_session_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+pub fn hash_token(token: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+pub async fn create_session(
+    pool: &SqlitePool,
+    user_id: i64,
+    remember_me: bool,
+) -> Result<(String, i64), AppError> {
+    let token = generate_session_token();
+    let token_hash = hash_token(&token);
+    let now = Utc::now();
+    let duration = if remember_me {
+        ChronoDuration::days(SESSION_DAYS_REMEMBER)
+    } else {
+        ChronoDuration::hours(SESSION_HOURS_DEFAULT)
+    };
+    let expires_at = (now + duration).to_rfc3339();
+    let created_at = now.to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO auth_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(&token_hash)
+    .bind(user_id)
+    .bind(&expires_at)
+    .bind(&created_at)
+    .execute(pool)
+    .await?;
+
+    Ok((token, duration.num_seconds()))
+}
+
+pub async fn prune_expired_sessions(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+    let now = Utc::now().to_rfc3339();
+    let res = sqlx::query("DELETE FROM auth_sessions WHERE expires_at <= ?")
+        .bind(&now)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected())
+}
+
+pub async fn seed_initial_user_if_configured(
+    pool: &SqlitePool,
+    config: &Config,
+    semaphore: Arc<Semaphore>,
+) -> Result<(), AppError> {
+    let count_row = sqlx::query_as::<_, UserCountRow>("SELECT COUNT(*) AS count FROM auth_user")
+        .fetch_one(pool)
+        .await?;
+
+    match (&config.app_username, &config.app_password) {
+        (Some(username), Some(password)) => {
+            if count_row.count > 0 {
+                tracing::warn!(
+                    "APP_USERNAME/APP_PASSWORD are set, but auth_user is already initialized; keeping existing credentials"
+                );
+                return Ok(());
+            }
+
+            let clean_user = validate_username(username)?;
+            validate_password(password)?;
+            let password_hash = hash_password(password.clone(), semaphore).await?;
+            let now = Utc::now().to_rfc3339();
+
+            sqlx::query(
+                "INSERT INTO auth_user (id, username, password_hash, created_at, updated_at) VALUES (1, ?, ?, ?, ?)",
+            )
+            .bind(&clean_user)
+            .bind(&password_hash)
+            .bind(&now)
+            .bind(&now)
+            .execute(pool)
+            .await?;
+
+            tracing::info!(username = %clean_user, "Seeded initial auth_user from environment variables");
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            if count_row.count == 0 {
+                tracing::warn!(
+                    "Only one of APP_USERNAME or APP_PASSWORD is set; skipping initial user seeding"
+                );
+            }
+        }
+        (None, None) => {}
+    }
+
+    Ok(())
+}
+
+pub fn validate_username(username: &str) -> Result<String, AppError> {
+    let trimmed = username.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_USERNAME_LEN {
+        return Err(AppError::BadRequest(format!(
+            "Username must be between 1 and {MAX_USERNAME_LEN} characters"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_password(password: &str) -> Result<(), AppError> {
+    if password.len() < MIN_PASSWORD_LEN {
+        return Err(AppError::BadRequest(format!(
+            "Password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+    Ok(())
+}
+
+pub fn should_set_secure_cookie(mode: CookieSecureMode, headers: &HeaderMap) -> bool {
+    match mode {
+        CookieSecureMode::True => true,
+        CookieSecureMode::False => false,
+        CookieSecureMode::Auto => headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .map(|proto| {
+                proto
+                    .split(',')
+                    .next()
+                    .map(str::trim)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("https"))
+            })
+            .unwrap_or(false),
+    }
+}
+
+pub fn build_session_cookie(token: &str, max_age_secs: i64, secure: bool) -> String {
+    let secure_part = if secure { "; Secure" } else { "" };
+    format!(
+        "{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age_secs}{secure_part}"
+    )
+}
+
+pub fn clear_session_cookie(secure: bool) -> String {
+    let secure_part = if secure { "; Secure" } else { "" };
+    format!(
+        "{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure_part}"
+    )
+}

@@ -1,0 +1,16 @@
+# Build artifacts
+/server/target/
+/client/node_modules/
+/client/dist/
+
+# Persistent runtime data
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Environment & OS files
+.env
+.env.local
+.DS_Store
+Thumbs.db
