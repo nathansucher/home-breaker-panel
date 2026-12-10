@@ -4,11 +4,11 @@ Thanks for your interest in contributing to **Home Breaker Panel**!
 
 ## Branching Workflow
 
-- `main` — stable, deployable releases.
+- `production` — stable, deployable releases.
 - `development` — integration branch for upcoming features and fixes.
 - `feature/*`, `fix/*`, `chore/*` — short-lived working branches cut from `development`.
 
-All changes to `development` and `main` go through Pull Requests with passing CI checks. Direct pushes and force pushes to `main` and `development` are restricted.
+All changes to `development` and `production` go through Pull Requests with passing CI checks. Direct pushes and force pushes to `production` and `development` are restricted.
 
 ## Opening a Pull Request
 

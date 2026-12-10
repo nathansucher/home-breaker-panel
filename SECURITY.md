@@ -12,4 +12,4 @@ Include as much detail as possible (steps to reproduce, affected endpoint or com
 
 ## Supported Versions
 
-Only the latest commit on `main` is actively maintained with security fixes.
+Only the latest commit on `production` is actively maintained with security fixes.
