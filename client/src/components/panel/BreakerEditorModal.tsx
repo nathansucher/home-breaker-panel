@@ -337,6 +337,18 @@ export function BreakerEditorModal({
                 </label>
               </div>
             )}
+            {panel.bus_type === 'split_bus' &&
+              deviceRole === 'lower_bus_main' &&
+              busSection !== 'upper' && (
+                <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  <strong>Lower-Bus Main</strong> must be in the{' '}
+                  <strong>Upper Bus (1–{panel.split_upper_slots})</strong> because it feeds power
+                  from the upper bus down to the lower bus. If this breaker is physically in slots{' '}
+                  {Array.from(new Set(slots.map((s) => s.slot_number))).join('–')}, close this modal,
+                  open <strong>Panel Settings</strong>, and increase{' '}
+                  <strong>Upper Bus Slots</strong> first.
+                </p>
+              )}
           </div>
 
           {/* Label, Amps & Role */}

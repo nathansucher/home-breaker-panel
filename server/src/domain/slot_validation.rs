@@ -324,11 +324,16 @@ pub fn validate_breaker_placement(
     }
 
     if candidate.device_role == "lower_bus_main" {
-        if panel.bus_type != "split_bus" || candidate.bus_section != "upper" {
+        if panel.bus_type != "split_bus" {
             return Err(AppError::BadRequest(
-                "lower_bus_main can only be placed in the upper section of a split_bus panel"
-                    .to_string(),
+                "Lower-Bus Main can only be used in a split-bus panel.".to_string(),
             ));
+        }
+        if candidate.bus_section != "upper" {
+            let upper_max = panel.split_upper_slots.unwrap_or(0);
+            return Err(AppError::BadRequest(format!(
+                "Lower-Bus Main must be placed in the Upper Bus (currently slots 1–{upper_max}), since it sits in the upper section and feeds power down to the lower bus. If your physical Lower-Bus Main is in a higher slot number, increase \"Upper Bus Slots\" in Panel Settings first."
+            )));
         }
         let has_other_lower_main = existing.iter().any(|b| {
             b.id.as_deref() != exclude_breaker_id && b.device_role == "lower_bus_main"
