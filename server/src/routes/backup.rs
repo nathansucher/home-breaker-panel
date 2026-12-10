@@ -457,9 +457,9 @@ pub async fn import(
     }))
 }
 
-fn parse_and_validate_backup_bytes(
-    bytes: &[u8],
-) -> Result<(BackupDocument, Vec<(String, Vec<u8>)>), AppError> {
+type BackupArchiveData = (BackupDocument, Vec<(String, Vec<u8>)>);
+
+fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, AppError> {
     if bytes.is_empty() {
         return Err(AppError::BadRequest("Backup file is empty".to_string()));
     }
