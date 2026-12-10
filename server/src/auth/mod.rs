@@ -3,7 +3,8 @@ pub mod rate_limit;
 
 use std::sync::Arc;
 
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -128,10 +129,9 @@ pub async fn hash_password(
         .map_err(|e| AppError::Internal(Box::new(e)))?;
 
     tokio::task::spawn_blocking(move || {
-        let salt = SaltString::generate(&mut OsRng);
         let argon2 = Argon2::default();
         argon2
-            .hash_password(password.as_bytes(), &salt)
+            .hash_password(password.as_bytes())
             .map(|hash| hash.to_string())
             .map_err(|e| AppError::BadRequest(format!("Failed to hash password: {e}")))
     })

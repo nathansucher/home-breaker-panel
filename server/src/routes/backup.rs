@@ -479,7 +479,10 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
             if entry.is_dir() {
                 continue;
             }
-            let entry_name = entry.name().to_string();
+            let entry_name = entry
+                .name()
+                .map_err(|e| AppError::BadRequest(format!("Invalid ZIP entry name: {e}")))?
+                .into_owned();
             let mut buf = Vec::new();
             entry
                 .read_to_end(&mut buf)
