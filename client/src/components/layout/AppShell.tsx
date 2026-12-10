@@ -10,7 +10,6 @@ import {
   Route,
   Search,
   Sun,
-  Wrench,
   Zap,
 } from 'lucide-react';
 import { getHealth, HealthStatus, logout } from '../../api/auth';
@@ -19,6 +18,7 @@ import { FloorsView } from '../floorplan/FloorsView';
 import { PanelsView } from '../panel/PanelsView';
 import { BackupModal } from '../settings/BackupModal';
 import { SplitTraceView } from '../trace/SplitTraceView';
+import { UpgradePlanner } from '../upgrades/UpgradePlanner';
 import { SearchPalette } from './SearchPalette';
 
 type TabKey = 'panels' | 'floors' | 'trace' | 'upgrades';
@@ -211,15 +211,10 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
         )}
 
         {activeTab === 'upgrades' && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-2">
-              <Wrench className="h-5 w-5 text-amber-500" />
-              <h1 className="text-lg font-semibold">Panel Upgrade Planner — Phase 5</h1>
-            </div>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Phase 5 will add side-by-side swap mapping, printable electrician cutover sheet, parts/shopping list BOM, and atomic cutover with revert.
-            </p>
-          </div>
+          <UpgradePlanner
+            key={`upgrades-${refreshNonce}`}
+            onMutatedLiveData={() => setRefreshNonce((n) => n + 1)}
+          />
         )}
       </main>
 

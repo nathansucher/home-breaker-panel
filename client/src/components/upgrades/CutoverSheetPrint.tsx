@@ -1,0 +1,234 @@
+import { Printer, X } from 'lucide-react';
+import { Breaker } from '../../types/panel';
+import { NecChecklist, UpgradeDetail } from '../../types/upgrade';
+import { formatSlotSummary } from '../../utils/panelGeometry';
+
+interface CutoverSheetPrintProps {
+  upgrade: UpgradeDetail;
+  onClose: () => void;
+}
+
+export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) {
+  const sourceMap = new Map(upgrade.source_panel.breakers.map((b) => [b.id, b]));
+  const targetMap = new Map(upgrade.target_panel.breakers.map((b) => [b.id, b]));
+
+  const mappedTargetIds = new Set(
+    upgrade.mappings
+      .map((m) => m.target_breaker_id)
+      .filter((id): id is string => Boolean(id))
+  );
+  const newOnlyTargets = upgrade.target_panel.breakers.filter(
+    (b) => !mappedTargetIds.has(b.id) && b.device_role !== 'blank'
+  );
+
+  let checklist: Partial<NecChecklist> = {};
+  try {
+    checklist = JSON.parse(upgrade.checklist_json || '{}');
+  } catch {
+    checklist = {};
+  }
+
+  const circuitFlags = (b: Breaker): string => {
+    const flags: string[] = [];
+    if (b.wire_gauge) flags.push(b.wire_gauge);
+    if (b.conductor_material === 'aluminum') flags.push('ALUMINUM');
+    if (b.is_grounded === 'no') flags.push('UNGROUNDED');
+    if (b.handle_tie_group) flags.push(`MWBC:${b.handle_tie_group}`);
+    return flags.join(' · ');
+  };
+
+  return (
+    <div className="print-only-container fixed inset-0 z-50 overflow-y-auto bg-black/80 p-4 sm:p-8 backdrop-blur-xs">
+      <div className="mx-auto max-w-5xl space-y-4">
+        <div className="no-print flex items-center justify-between rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-slate-100">
+          <div className="text-sm font-medium">
+            Electrician Cutover Sheet — {upgrade.name}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print Cutover Sheet
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="print-sheet rounded-xl border border-slate-300 bg-white p-6 text-black shadow-2xl space-y-4">
+          <div className="border-b-2 border-black pb-3 flex flex-wrap justify-between gap-4">
+            <div>
+              <h1 className="text-xl font-bold uppercase tracking-tight">
+                Panel Swap Cutover Sheet — {upgrade.name}
+              </h1>
+              <p className="text-xs text-slate-700 mt-0.5">
+                <strong>From:</strong> {upgrade.source_panel.name} ({upgrade.source_panel.breaker_style},{' '}
+                {upgrade.source_panel.bus_type}) → <strong>To:</strong> {upgrade.target_panel.name} (
+                {upgrade.target_panel.main_amperage ?? '—'}A, {upgrade.target_panel.total_slots} spaces,{' '}
+                {upgrade.target_panel.plug_on_neutral ? 'Plug-On Neutral' : 'Standard Neutral'})
+              </p>
+            </div>
+            <div className="text-right text-[11px] text-slate-600">
+              {upgrade.target_date ? `Target Date: ${upgrade.target_date}` : `Printed ${new Date().toLocaleDateString()}`}
+            </div>
+          </div>
+
+          {upgrade.warnings.length > 0 && (
+            <div className="border border-black bg-amber-50 p-2.5 text-xs space-y-1">
+              <div className="font-bold uppercase text-[11px]">
+                Pre-Swap Electrical Warnings ({upgrade.warnings.length})
+              </div>
+              {upgrade.warnings.map((w, i) => (
+                <div key={i}>• {w.message}</div>
+              ))}
+            </div>
+          )}
+
+          <table className="w-full border-collapse border border-black text-left text-xs">
+            <thead>
+              <tr className="bg-slate-200 text-[11px] uppercase">
+                <th className="border border-black px-2 py-1">Old Slot &amp; Circuit</th>
+                <th className="border border-black px-2 py-1">Wire &amp; Flags</th>
+                <th className="w-20 border border-black px-2 py-1 text-center">Action</th>
+                <th className="border border-black px-2 py-1">New Slot, Amps &amp; Protection</th>
+                <th className="border border-black px-2 py-1">Cutover Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {upgrade.source_panel.breakers
+                .filter((b) => b.device_role !== 'blank')
+                .map((src) => {
+                  const rows = upgrade.mappings.filter(
+                    (m) => m.source_breaker_id === src.id
+                  );
+                  if (rows.length === 0) {
+                    return (
+                      <tr key={src.id} className="bg-red-50">
+                        <td className="border border-black px-2 py-1.5">
+                          <strong>#{formatSlotSummary(src.slots)}</strong> · {src.label || 'Unnamed'} ({src.amperage ?? '—'}A)
+                        </td>
+                        <td className="border border-black px-2 py-1.5 text-[11px]">
+                          {circuitFlags(src) || '—'}
+                        </td>
+                        <td className="border border-black px-2 py-1.5 text-center font-bold text-red-700">
+                          UNMAPPED
+                        </td>
+                        <td className="border border-black px-2 py-1.5">—</td>
+                        <td className="border border-black px-2 py-1.5">—</td>
+                      </tr>
+                    );
+                  }
+                  return rows.map((m) => {
+                    const tgt = m.target_breaker_id
+                      ? targetMap.get(m.target_breaker_id)
+                      : undefined;
+                    return (
+                      <tr key={m.id} className="align-top">
+                        <td className="border border-black px-2 py-1.5">
+                          <strong>#{formatSlotSummary(src.slots)}</strong> ·{' '}
+                          {src.label || 'Unnamed'} ({src.amperage ?? '—'}A {src.poles}P)
+                        </td>
+                        <td className="border border-black px-2 py-1.5 text-[11px]">
+                          {circuitFlags(src) || '—'}
+                        </td>
+                        <td className="border border-black px-2 py-1.5 text-center font-bold uppercase text-[10px]">
+                          {m.action}
+                        </td>
+                        <td className="border border-black px-2 py-1.5">
+                          {m.action === 'retire' ? (
+                            <span className="italic text-slate-600">Retired / Decommissioned</span>
+                          ) : tgt ? (
+                            <span>
+                              <strong>#{formatSlotSummary(tgt.slots)}</strong> · {tgt.label || 'Unnamed'} (
+                              {tgt.amperage ?? '—'}A {tgt.poles}P {tgt.protection_type.toUpperCase()})
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="border border-black px-2 py-1.5 text-[11px]">
+                          {m.cutover_notes || '—'}
+                        </td>
+                      </tr>
+                    );
+                  });
+                })}
+
+              {newOnlyTargets.map((nt) => (
+                <tr key={nt.id} className="bg-emerald-50">
+                  <td className="border border-black px-2 py-1.5 italic text-slate-600">
+                    (New Circuit)
+                  </td>
+                  <td className="border border-black px-2 py-1.5 text-[11px]">
+                    {circuitFlags(nt) || '—'}
+                  </td>
+                  <td className="border border-black px-2 py-1.5 text-center font-bold uppercase text-[10px]">
+                    NEW
+                  </td>
+                  <td className="border border-black px-2 py-1.5">
+                    <strong>#{formatSlotSummary(nt.slots)}</strong> · {nt.label || 'Unnamed'} (
+                    {nt.amperage ?? '—'}A {nt.poles}P {nt.protection_type.toUpperCase()})
+                  </td>
+                  <td className="border border-black px-2 py-1.5 text-[11px]">
+                    {nt.notes || '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {upgrade.split_fixtures.length > 0 && (
+            <div>
+              <div className="text-xs font-bold uppercase mb-1">
+                Split-Circuit Fixture Assignments
+              </div>
+              <ul className="list-disc pl-5 text-[11px] space-y-0.5">
+                {upgrade.split_fixtures.map((sf) => {
+                  const tgt = sf.assigned_target_breaker_id
+                    ? targetMap.get(sf.assigned_target_breaker_id)
+                    : undefined;
+                  return (
+                    <li key={sf.fixture_id}>
+                      <strong>{sf.fixture_name}</strong> ({sf.floor_name}
+                      {sf.room_name ? ` / ${sf.room_name}` : ''}) from{' '}
+                      {sourceMap.get(sf.source_breaker_id)?.label || sf.source_breaker_label} →{' '}
+                      {tgt
+                        ? `#${formatSlotSummary(tgt.slots)} ${tgt.label}`
+                        : 'Unassigned'}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2 border-t border-slate-400 pt-3 text-[11px]">
+            <div>
+              <div className="font-bold uppercase mb-1">NEC Code Checklist</div>
+              <ul className="space-y-0.5">
+                <li>[{checklist.spd_230_67 ? 'x' : ' '}] Whole-House Type 2 SPD (NEC 230.67)</li>
+                <li>[{checklist.ext_disconnect_230_85 ? 'x' : ' '}] Exterior Emergency Disconnect / Role Check (NEC 230.85)</li>
+                <li>[{checklist.grounding_rods ? 'x' : ' '}] Grounding Electrode System / Bonding</li>
+                <li>[{checklist.permit_pulled ? 'x' : ' '}] Utility / AHJ Permit &amp; Inspection</li>
+              </ul>
+            </div>
+            <div>
+              <div className="font-bold uppercase mb-1">Electrician Notes</div>
+              <p className="whitespace-pre-wrap text-slate-700">
+                {upgrade.electrician_notes || 'No additional notes.'}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

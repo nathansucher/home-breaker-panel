@@ -8,4 +8,5 @@ pub mod health;
 pub mod panels;
 pub mod rooms;
 pub mod search;
+pub mod upgrades;
 pub mod uploads;
