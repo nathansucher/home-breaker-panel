@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { getHealth, HealthStatus, logout } from '../../api/auth';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
+import { PanelsView } from '../panel/PanelsView';
 
 type TabKey = 'panels' | 'floors' | 'upgrades' | 'search';
 
@@ -127,56 +128,25 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-8">
-        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center gap-3 mb-2">
-            <Wrench className="h-5 w-5 text-amber-500" />
-            <h1 className="text-lg font-semibold">Phase 1 Foundation Ready</h1>
-          </div>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Authenticated as <span className="font-medium text-slate-900 dark:text-slate-200">{username}</span>.
-            SQLite schema (12 tables), Argon2id single-user auth, CSRF protection, and Docker healthcheck pipeline are active.
-          </p>
-        </div>
+      <main className="mx-auto max-w-7xl px-4 py-6">
+        {activeTab === 'panels' && <PanelsView />}
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-xs font-semibold uppercase tracking-wider text-amber-500 mb-1">
-              Phase 2
+        {activeTab !== 'panels' && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center gap-3 mb-2">
+              <Wrench className="h-5 w-5 text-amber-500" />
+              <h1 className="text-lg font-semibold capitalize">{activeTab} — Coming Next</h1>
             </div>
-            <h2 className="font-medium mb-1">Breaker Panels & Pushmatic</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Visual panels (toggle &amp; Bulldog split-bus Pushmatic), L1/L2 validation, SPD &amp; panel accessories.
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {activeTab === 'floors' &&
+                'Phase 3 will add the interactive SVG Floor Plan Canvas, room builder, image underlay, fixture pins, and downstream GFCI chains.'}
+              {activeTab === 'search' &&
+                'Phase 4 will add global Cmd/Ctrl+K search, bidirectional Split-View tracing, print-ready panel directories, and .zip backups.'}
+              {activeTab === 'upgrades' &&
+                'Phase 5 will add the side-by-side Panel Upgrade Planner, printable electrician cutover sheet, BOM, and atomic cutover.'}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-xs font-semibold uppercase tracking-wider text-amber-500 mb-1">
-              Phase 3
-            </div>
-            <h2 className="font-medium mb-1">Floor Plans &amp; Fixtures</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              SVG room builder, optional image underlay, typed pins, and downstream GFCI chains.
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-xs font-semibold uppercase tracking-wider text-amber-500 mb-1">
-              Phase 4
-            </div>
-            <h2 className="font-medium mb-1">Trace, Print &amp; Backup</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Bidirectional split-view tracing, Cmd/Ctrl+K search, printable directory, and .zip backups.
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-xs font-semibold uppercase tracking-wider text-amber-500 mb-1">
-              Phase 5
-            </div>
-            <h2 className="font-medium mb-1">Panel Upgrade Planner</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Side-by-side swap mapping, printable electrician cutover sheet, BOM, and atomic cutover.
-            </p>
-          </div>
-        </div>
+        )}
       </main>
 
       <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-slate-900/95">

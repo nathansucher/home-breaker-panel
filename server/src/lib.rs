@@ -1,14 +1,16 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod domain;
 pub mod error;
+pub mod models;
 pub mod routes;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::middleware;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 use sqlx::SqlitePool;
 use tokio::sync::Semaphore;
@@ -56,6 +58,34 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/logout", post(routes::auth::logout))
         .route("/auth/password", post(routes::auth::change_password))
+        .route(
+            "/panels",
+            get(routes::panels::list).post(routes::panels::create),
+        )
+        .route(
+            "/panels/{id}",
+            get(routes::panels::get)
+                .put(routes::panels::update)
+                .delete(routes::panels::delete),
+        )
+        .route(
+            "/panels/{id}/photo",
+            post(routes::panels::upload_photo).delete(routes::panels::delete_photo),
+        )
+        .route("/panels/{id}/breakers", post(routes::breakers::create))
+        .route(
+            "/breakers/{id}",
+            put(routes::breakers::update).delete(routes::breakers::delete),
+        )
+        .route(
+            "/panels/{id}/accessories",
+            post(routes::accessories::create),
+        )
+        .route(
+            "/accessories/{id}",
+            put(routes::accessories::update).delete(routes::accessories::delete),
+        )
+        .route("/uploads/{filename}", get(routes::uploads::serve))
         .layer(middleware::from_fn(csrf_middleware));
 
     let mut router = Router::new()
