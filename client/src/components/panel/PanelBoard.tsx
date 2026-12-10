@@ -25,8 +25,10 @@ interface PanelBoardProps {
   panel: PanelDetail;
   warnings: ElectricalWarning[];
   selectedBreakerId?: string | null;
+  highlightedBreakerIds?: Set<string>;
   generatorOnlyFilter?: boolean;
   onSelectBreaker: (breaker: Breaker) => void;
+  onHoverBreaker?: (breaker: Breaker | null) => void;
   onClickEmptySlot: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
   onJumpToPanel?: (panelId: string) => void;
 }
@@ -35,8 +37,10 @@ export function PanelBoard({
   panel,
   warnings,
   selectedBreakerId,
+  highlightedBreakerIds,
   generatorOnlyFilter = false,
   onSelectBreaker,
+  onHoverBreaker,
   onClickEmptySlot,
   onJumpToPanel,
 }: PanelBoardProps) {
@@ -206,9 +210,11 @@ export function PanelBoard({
                 isSingleCol={isSingleCol}
                 isPushmatic={isPushmatic}
                 selectedBreakerId={selectedBreakerId}
+                highlightedBreakerIds={highlightedBreakerIds}
                 generatorOnlyFilter={generatorOnlyFilter}
                 warningBreakerIds={warningBreakerIds}
                 onSelectBreaker={onSelectBreaker}
+                onHoverBreaker={onHoverBreaker}
                 onClickEmptySlot={onClickEmptySlot}
                 onHoverLowerMain={setHoveredLowerMain}
                 onJumpToPanel={onJumpToPanel}
@@ -228,9 +234,11 @@ interface SectionGridProps {
   isSingleCol: boolean;
   isPushmatic: boolean;
   selectedBreakerId?: string | null;
+  highlightedBreakerIds?: Set<string>;
   generatorOnlyFilter: boolean;
   warningBreakerIds: Map<string, ElectricalWarning[]>;
   onSelectBreaker: (breaker: Breaker) => void;
+  onHoverBreaker?: (breaker: Breaker | null) => void;
   onClickEmptySlot: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
   onHoverLowerMain: (hovering: boolean) => void;
   onJumpToPanel?: (panelId: string) => void;
@@ -243,9 +251,11 @@ function SectionGrid({
   isSingleCol,
   isPushmatic,
   selectedBreakerId,
+  highlightedBreakerIds,
   generatorOnlyFilter,
   warningBreakerIds,
   onSelectBreaker,
+  onHoverBreaker,
   onClickEmptySlot,
   onHoverLowerMain,
   onJumpToPanel,
@@ -316,7 +326,9 @@ function SectionGrid({
         if (!placement) return null;
 
         const dimmed = generatorOnlyFilter && !breaker.is_generator_backed;
-        const isSelected = selectedBreakerId === breaker.id;
+        const isSelected =
+          selectedBreakerId === breaker.id ||
+          (highlightedBreakerIds?.has(breaker.id) ?? false);
         const breakerWarnings = warningBreakerIds.get(breaker.id) ?? [];
 
         return (
@@ -330,6 +342,7 @@ function SectionGrid({
             gridColumn={placement.gridColumn}
             gridRow={placement.gridRow}
             onSelect={() => onSelectBreaker(breaker)}
+            onHover={(hovering) => onHoverBreaker?.(hovering ? breaker : null)}
             onHoverLowerMain={
               breaker.device_role === 'lower_bus_main' ? onHoverLowerMain : undefined
             }
@@ -484,6 +497,7 @@ function BreakerCard({
   gridColumn,
   gridRow,
   onSelect,
+  onHover,
   onHoverLowerMain,
   onJumpToPanel,
 }: {
@@ -495,6 +509,7 @@ function BreakerCard({
   gridColumn: string;
   gridRow: string;
   onSelect: () => void;
+  onHover?: (hovering: boolean) => void;
   onHoverLowerMain?: (hovering: boolean) => void;
   onJumpToPanel?: (panelId: string) => void;
 }) {
@@ -515,8 +530,14 @@ function BreakerCard({
           onSelect();
         }
       }}
-      onMouseEnter={() => onHoverLowerMain?.(true)}
-      onMouseLeave={() => onHoverLowerMain?.(false)}
+      onMouseEnter={() => {
+        onHover?.(true);
+        onHoverLowerMain?.(true);
+      }}
+      onMouseLeave={() => {
+        onHover?.(false);
+        onHoverLowerMain?.(false);
+      }}
       style={{ gridColumn, gridRow }}
       className={`relative flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition select-none ${
         isBlank

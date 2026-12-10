@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
+  Archive,
   ArrowLeftRight,
   Cpu,
   KeyRound,
   Layers,
   LogOut,
   Moon,
+  Route,
   Search,
   Sun,
   Wrench,
@@ -15,8 +17,11 @@ import { getHealth, HealthStatus, logout } from '../../api/auth';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import { FloorsView } from '../floorplan/FloorsView';
 import { PanelsView } from '../panel/PanelsView';
+import { BackupModal } from '../settings/BackupModal';
+import { SplitTraceView } from '../trace/SplitTraceView';
+import { SearchPalette } from './SearchPalette';
 
-type TabKey = 'panels' | 'floors' | 'upgrades' | 'search';
+type TabKey = 'panels' | 'floors' | 'trace' | 'upgrades';
 
 interface AppShellProps {
   username: string;
@@ -25,12 +30,20 @@ interface AppShellProps {
 
 export function AppShell({ username, onLoggedOut }: AppShellProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('panels');
-  const [jumpTarget, setJumpTarget] = useState<{
+  const [panelJump, setPanelJump] = useState<{
     panelId: string;
     breakerId: string | null;
   } | null>(null);
+  const [floorJump, setFloorJump] = useState<{
+    floorId: string;
+    fixtureId: string | null;
+  } | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+
   const [darkMode, setDarkMode] = useState(true);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [showBackup, setShowBackup] = useState(false);
   const [health, setHealth] = useState<HealthStatus | null>(null);
 
   useEffect(() => {
@@ -41,6 +54,17 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
     getHealth()
       .then(setHealth)
       .catch(() => setHealth(null));
+  }, []);
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowSearch((prev) => !prev);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
   async function handleLogout() {
@@ -54,13 +78,13 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
   const navItems: { key: TabKey; label: string; icon: typeof Cpu }[] = [
     { key: 'panels', label: 'Panels', icon: Cpu },
     { key: 'floors', label: 'Floors', icon: Layers },
+    { key: 'trace', label: 'Trace', icon: Route },
     { key: 'upgrades', label: 'Upgrades', icon: ArrowLeftRight },
-    { key: 'search', label: 'Search', icon: Search },
   ];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 pb-20 md:pb-0">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90">
+      <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-500 ring-1 ring-amber-500/30">
@@ -99,10 +123,30 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400">
-              {username}
-            </span>
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSearch(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              title="Search (Cmd/Ctrl+K)"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Search</span>
+              <kbd className="hidden lg:inline rounded-sm bg-slate-200 px-1 text-[10px] font-mono text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                ⌘K
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowBackup(true)}
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              title="Backup & Restore"
+              aria-label="Backup & Restore"
+            >
+              <Archive className="h-4 w-4" />
+            </button>
+
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
@@ -112,15 +156,17 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
             >
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
+
             <button
               type="button"
               onClick={() => setShowPasswordModal(true)}
               className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-              title="Change password"
+              title={`Account (${username})`}
               aria-label="Change password"
             >
               <KeyRound className="h-4 w-4" />
             </button>
+
             <button
               type="button"
               onClick={handleLogout}
@@ -136,37 +182,48 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
       <main className="mx-auto max-w-7xl px-4 py-6">
         {activeTab === 'panels' && (
           <PanelsView
-            initialPanelId={jumpTarget?.panelId ?? null}
-            initialSelectedBreakerId={jumpTarget?.breakerId ?? null}
+            key={`panels-${refreshNonce}`}
+            initialPanelId={panelJump?.panelId ?? null}
+            initialSelectedBreakerId={panelJump?.breakerId ?? null}
           />
         )}
 
         {activeTab === 'floors' && (
           <FloorsView
+            key={`floors-${refreshNonce}`}
+            initialFloorId={floorJump?.floorId ?? null}
+            initialSelectedFixtureId={floorJump?.fixtureId ?? null}
             onOpenPanel={(panelId, breakerId = null) => {
-              setJumpTarget({ panelId, breakerId });
+              setPanelJump({ panelId, breakerId });
               setActiveTab('panels');
             }}
           />
         )}
 
-        {(activeTab === 'upgrades' || activeTab === 'search') && (
+        {activeTab === 'trace' && (
+          <SplitTraceView
+            key={`trace-${refreshNonce}`}
+            initialPanelId={panelJump?.panelId ?? null}
+            initialBreakerId={panelJump?.breakerId ?? null}
+            initialFloorId={floorJump?.floorId ?? null}
+            initialFixtureId={floorJump?.fixtureId ?? null}
+          />
+        )}
+
+        {activeTab === 'upgrades' && (
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center gap-3 mb-2">
               <Wrench className="h-5 w-5 text-amber-500" />
-              <h1 className="text-lg font-semibold capitalize">{activeTab} — Coming Next</h1>
+              <h1 className="text-lg font-semibold">Panel Upgrade Planner — Phase 5</h1>
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              {activeTab === 'search' &&
-                'Phase 4 will add global Cmd/Ctrl+K search, bidirectional Split-View tracing, print-ready panel directories, and .zip backups.'}
-              {activeTab === 'upgrades' &&
-                'Phase 5 will add the side-by-side Panel Upgrade Planner, printable electrician cutover sheet, BOM, and atomic cutover.'}
+              Phase 5 will add side-by-side swap mapping, printable electrician cutover sheet, parts/shopping list BOM, and atomic cutover with revert.
             </p>
           </div>
         )}
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-slate-900/95">
+      <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-slate-900/95">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.key;
@@ -184,7 +241,36 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setShowSearch(true)}
+          className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium text-slate-500 dark:text-slate-400"
+        >
+          <Search className="h-4 w-4" />
+          Search
+        </button>
       </nav>
+
+      {showSearch && (
+        <SearchPalette
+          onSelectPanel={(panelId, breakerId = null) => {
+            setPanelJump({ panelId, breakerId });
+            setActiveTab('panels');
+          }}
+          onSelectFloor={(floorId, fixtureId = null) => {
+            setFloorJump({ floorId, fixtureId });
+            setActiveTab('floors');
+          }}
+          onClose={() => setShowSearch(false)}
+        />
+      )}
+
+      {showBackup && (
+        <BackupModal
+          onRestored={() => setRefreshNonce((n) => n + 1)}
+          onClose={() => setShowBackup(false)}
+        />
+      )}
 
       {showPasswordModal && (
         <ChangePasswordModal onClose={() => setShowPasswordModal(false)} />

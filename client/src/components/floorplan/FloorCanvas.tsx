@@ -22,6 +22,8 @@ interface FloorCanvasProps {
   selectedRoomId: string | null;
   selectedFixtureId: string | null;
   highlightedBreakerId?: string | null;
+  highlightedBreakerIds?: Set<string>;
+  highlightedRoomIds?: Set<string>;
   onSelectRoom: (room: Room | null) => void;
   onEditRoom: (room: Room) => void;
   onSelectFixture: (fixture: Fixture | null) => void;
@@ -87,6 +89,8 @@ export function FloorCanvas({
   selectedRoomId,
   selectedFixtureId,
   highlightedBreakerId,
+  highlightedBreakerIds,
+  highlightedRoomIds,
   onSelectRoom,
   onEditRoom,
   onSelectFixture,
@@ -341,7 +345,9 @@ export function FloorCanvas({
 
           {/* Rooms */}
           {floor.rooms.map((room) => {
-            const isSelected = room.id === selectedRoomId;
+            const isSelected =
+              room.id === selectedRoomId ||
+              (highlightedRoomIds?.has(room.id) ?? false);
             const movingThis =
               drag?.kind === 'move_room' && drag.room.id === room.id;
             const resizingThis =
@@ -580,7 +586,8 @@ export function FloorCanvas({
               colorByCircuit && fix.breaker_color ? fix.breaker_color : meta.color;
             const isSelected = fix.id === selectedFixtureId;
             const isHighlighted =
-              highlightedBreakerId && fix.breaker_id === highlightedBreakerId;
+              (highlightedBreakerId && fix.breaker_id === highlightedBreakerId) ||
+              (fix.breaker_id ? (highlightedBreakerIds?.has(fix.breaker_id) ?? false) : false);
 
             const hiddenByUnassigned = unassignedOnly && fix.breaker_id !== null;
             const hiddenByGen =

@@ -1,0 +1,327 @@
+use std::collections::{BTreeMap, HashMap};
+
+use axum::extract::{Query, State};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+
+use crate::auth::AuthSession;
+use crate::error::AppError;
+use crate::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    pub q: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchPanelHit {
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub manufacturer: String,
+    pub bus_type: String,
+    pub breaker_style: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct SearchBreakerRow {
+    id: String,
+    panel_id: String,
+    panel_name: String,
+    label: String,
+    amperage: Option<i64>,
+    category: String,
+    device_role: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchBreakerHit {
+    pub id: String,
+    pub panel_id: String,
+    pub panel_name: String,
+    pub label: String,
+    pub amperage: Option<i64>,
+    pub category: String,
+    pub device_role: String,
+    pub slots_summary: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchAccessoryHit {
+    pub id: String,
+    pub panel_id: String,
+    pub panel_name: String,
+    pub name: String,
+    pub accessory_type: String,
+    pub manufacturer: String,
+    pub model_number: String,
+    pub health_status: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchRoomHit {
+    pub id: String,
+    pub floor_id: String,
+    pub floor_name: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct SearchFixtureRow {
+    id: String,
+    floor_id: String,
+    floor_name: String,
+    room_name: Option<String>,
+    breaker_id: Option<String>,
+    panel_id: Option<String>,
+    panel_name: Option<String>,
+    breaker_label: Option<String>,
+    name: String,
+    fixture_type: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchFixtureHit {
+    pub id: String,
+    pub floor_id: String,
+    pub floor_name: String,
+    pub room_name: Option<String>,
+    pub breaker_id: Option<String>,
+    pub panel_id: Option<String>,
+    pub panel_name: Option<String>,
+    pub breaker_label: Option<String>,
+    pub breaker_slots_summary: Option<String>,
+    pub name: String,
+    pub fixture_type: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchResponse {
+    pub panels: Vec<SearchPanelHit>,
+    pub breakers: Vec<SearchBreakerHit>,
+    pub accessories: Vec<SearchAccessoryHit>,
+    pub rooms: Vec<SearchRoomHit>,
+    pub fixtures: Vec<SearchFixtureHit>,
+}
+
+#[derive(Debug, FromRow)]
+struct SlotRow {
+    breaker_id: String,
+    slot_number: i64,
+    half_slot: String,
+}
+
+pub async fn search(
+    State(state): State<AppState>,
+    _session: AuthSession,
+    Query(query): Query<SearchQuery>,
+) -> Result<Json<SearchResponse>, AppError> {
+    let trimmed = query.q.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return Ok(Json(SearchResponse {
+            panels: Vec::new(),
+            breakers: Vec::new(),
+            accessories: Vec::new(),
+            rooms: Vec::new(),
+            fixtures: Vec::new(),
+        }));
+    }
+
+    let pattern = format!("%{trimmed}%");
+
+    let panels = sqlx::query_as::<_, SearchPanelHit>(
+        r#"
+        SELECT id, name, location, manufacturer, bus_type, breaker_style
+        FROM panels
+        WHERE status = 'active'
+          AND (
+              LOWER(name) LIKE ?
+              OR LOWER(location) LIKE ?
+              OR LOWER(manufacturer) LIKE ?
+              OR LOWER(model_number) LIKE ?
+              OR LOWER(notes) LIKE ?
+          )
+        ORDER BY sort_order ASC, name ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let breaker_rows = sqlx::query_as::<_, SearchBreakerRow>(
+        r#"
+        SELECT b.id, b.panel_id, p.name AS panel_name, b.label, b.amperage,
+               b.category, b.device_role
+        FROM breakers b
+        JOIN panels p ON p.id = b.panel_id
+        WHERE p.status = 'active'
+          AND (
+              LOWER(b.label) LIKE ?
+              OR LOWER(b.category) LIKE ?
+              OR LOWER(b.notes) LIKE ?
+              OR LOWER(COALESCE(b.wire_gauge, '')) LIKE ?
+              OR LOWER(COALESCE(b.handle_tie_group, '')) LIKE ?
+          )
+        ORDER BY p.sort_order ASC, b.label ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let accessories = sqlx::query_as::<_, SearchAccessoryHit>(
+        r#"
+        SELECT a.id, a.panel_id, p.name AS panel_name, a.name, a.accessory_type,
+               a.manufacturer, a.model_number, a.health_status
+        FROM panel_accessories a
+        JOIN panels p ON p.id = a.panel_id
+        WHERE p.status = 'active'
+          AND (
+              LOWER(a.name) LIKE ?
+              OR LOWER(a.manufacturer) LIKE ?
+              OR LOWER(a.model_number) LIKE ?
+              OR LOWER(a.notes) LIKE ?
+          )
+        ORDER BY a.name ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let rooms = sqlx::query_as::<_, SearchRoomHit>(
+        r#"
+        SELECT r.id, r.floor_id, f.name AS floor_name, r.name
+        FROM rooms r
+        JOIN floors f ON f.id = r.floor_id
+        WHERE LOWER(r.name) LIKE ? OR LOWER(r.notes) LIKE ?
+        ORDER BY f.level_order ASC, r.name ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let fixture_rows = sqlx::query_as::<_, SearchFixtureRow>(
+        r#"
+        SELECT fx.id, fx.floor_id, fl.name AS floor_name, r.name AS room_name,
+               fx.breaker_id, b.panel_id, p.name AS panel_name, b.label AS breaker_label,
+               fx.name, fx.fixture_type
+        FROM fixtures fx
+        JOIN floors fl ON fl.id = fx.floor_id
+        LEFT JOIN rooms r ON r.id = fx.room_id
+        LEFT JOIN breakers b ON b.id = fx.breaker_id
+        LEFT JOIN panels p ON p.id = b.panel_id
+        WHERE LOWER(fx.name) LIKE ?
+           OR LOWER(fx.fixture_type) LIKE ?
+           OR LOWER(fx.notes) LIKE ?
+           OR LOWER(COALESCE(r.name, '')) LIKE ?
+        ORDER BY fl.level_order ASC, fx.name ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    // Build slot summaries for matched breakers and fixtures
+    let slot_rows = sqlx::query_as::<_, SlotRow>(
+        "SELECT breaker_id, slot_number, half_slot FROM breaker_slots ORDER BY slot_number ASC, half_slot ASC",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut slot_map: HashMap<String, BTreeMap<i64, Vec<String>>> = HashMap::new();
+    for s in slot_rows {
+        slot_map
+            .entry(s.breaker_id)
+            .or_default()
+            .entry(s.slot_number)
+            .or_default()
+            .push(s.half_slot);
+    }
+
+    let format_slots = |bid: &str| -> String {
+        slot_map
+            .get(bid)
+            .map(|m| {
+                m.iter()
+                    .map(|(num, halves)| {
+                        if halves.len() >= 2 {
+                            format!("{num}")
+                        } else {
+                            format!("{num}{}", halves.first().map(String::as_str).unwrap_or(""))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .unwrap_or_default()
+    };
+
+    let breakers = breaker_rows
+        .into_iter()
+        .map(|b| {
+            let slots_summary = format_slots(&b.id);
+            SearchBreakerHit {
+                id: b.id,
+                panel_id: b.panel_id,
+                panel_name: b.panel_name,
+                label: b.label,
+                amperage: b.amperage,
+                category: b.category,
+                device_role: b.device_role,
+                slots_summary,
+            }
+        })
+        .collect();
+
+    let fixtures = fixture_rows
+        .into_iter()
+        .map(|f| {
+            let breaker_slots_summary = f.breaker_id.as_deref().map(format_slots);
+            SearchFixtureHit {
+                id: f.id,
+                floor_id: f.floor_id,
+                floor_name: f.floor_name,
+                room_name: f.room_name,
+                breaker_id: f.breaker_id,
+                panel_id: f.panel_id,
+                panel_name: f.panel_name,
+                breaker_label: f.breaker_label,
+                breaker_slots_summary,
+                name: f.name,
+                fixture_type: f.fixture_type,
+            }
+        })
+        .collect();
+
+    Ok(Json(SearchResponse {
+        panels,
+        breakers,
+        accessories,
+        rooms,
+        fixtures,
+    }))
+}

@@ -1,0 +1,501 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Cpu,
+  Layers,
+  Lock,
+  Printer,
+  Route,
+  Unlock,
+  X,
+} from 'lucide-react';
+import { getFloor, listFloors } from '../../api/floors';
+import { getPanel, listPanels } from '../../api/panels';
+import { ApiError } from '../../api/client';
+import { Fixture, FloorDetail, Room } from '../../types/floor';
+import { Breaker, PanelDetail } from '../../types/panel';
+import { getUpstreamGfciChain } from '../../utils/floorGeometry';
+import { formatSlotSummary } from '../../utils/panelGeometry';
+import { FloorCanvas } from '../floorplan/FloorCanvas';
+import { PanelBoard } from '../panel/PanelBoard';
+import { PrintDirectory } from '../panel/PrintDirectory';
+
+interface SplitTraceViewProps {
+  initialPanelId?: string | null;
+  initialBreakerId?: string | null;
+  initialFloorId?: string | null;
+  initialFixtureId?: string | null;
+}
+
+export function SplitTraceView({
+  initialPanelId = null,
+  initialBreakerId = null,
+  initialFloorId = null,
+  initialFixtureId = null,
+}: SplitTraceViewProps) {
+  const [panels, setPanels] = useState<PanelDetail[]>([]);
+  const [floors, setFloors] = useState<FloorDetail[]>([]);
+  const [activePanelId, setActivePanelId] = useState<string | null>(initialPanelId);
+  const [activeFloorId, setActiveFloorId] = useState<string | null>(initialFloorId);
+
+  const [selectedBreakerId, setSelectedBreakerId] = useState<string | null>(
+    initialBreakerId
+  );
+  const [hoveredBreakerId, setHoveredBreakerId] = useState<string | null>(null);
+  const [selectedFixtureId, setSelectedFixtureId] = useState<string | null>(
+    initialFixtureId
+  );
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+
+  const [mobilePane, setMobilePane] = useState<'panel' | 'floor'>('panel');
+  const [readOnly, setReadOnly] = useState(true);
+  const [showPrint, setShowPrint] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    try {
+      setError(null);
+      const [panelSummaries, floorSummaries] = await Promise.all([
+        listPanels('active'),
+        listFloors(),
+      ]);
+
+      const [panelDetails, floorDetails] = await Promise.all([
+        Promise.all(panelSummaries.map((p) => getPanel(p.id))),
+        Promise.all(floorSummaries.map((f) => getFloor(f.id))),
+      ]);
+
+      setPanels(panelDetails);
+      setFloors(floorDetails);
+
+      setActivePanelId((prev) =>
+        prev && panelDetails.some((p) => p.id === prev)
+          ? prev
+          : panelDetails[0]?.id ?? null
+      );
+      setActiveFloorId((prev) =>
+        prev && floorDetails.some((f) => f.id === prev)
+          ? prev
+          : floorDetails[0]?.id ?? null
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to load trace data.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (initialPanelId) setActivePanelId(initialPanelId);
+    if (initialBreakerId !== undefined) setSelectedBreakerId(initialBreakerId);
+    if (initialFloorId) setActiveFloorId(initialFloorId);
+    if (initialFixtureId !== undefined) setSelectedFixtureId(initialFixtureId);
+  }, [initialPanelId, initialBreakerId, initialFloorId, initialFixtureId]);
+
+  const activePanel = useMemo(
+    () => panels.find((p) => p.id === activePanelId) ?? null,
+    [panels, activePanelId]
+  );
+
+  const activeFloor = useMemo(
+    () => floors.find((f) => f.id === activeFloorId) ?? null,
+    [floors, activeFloorId]
+  );
+
+  const allFixtures = useMemo(
+    () => floors.flatMap((f) => f.fixtures),
+    [floors]
+  );
+
+  const allBreakersMap = useMemo(() => {
+    const map = new Map<string, { panel: PanelDetail; breaker: Breaker }>();
+    for (const p of panels) {
+      for (const b of p.breakers) {
+        map.set(b.id, { panel: p, breaker: b });
+      }
+    }
+    return map;
+  }, [panels]);
+
+  // Compute active traced breaker set (supports Bulldog lower_bus_main cascade + room selection!)
+  const tracedBreakerIds = useMemo(() => {
+    const set = new Set<string>();
+
+    const primaryBreakerId = hoveredBreakerId ?? selectedBreakerId;
+    if (primaryBreakerId) {
+      set.add(primaryBreakerId);
+      const entry = allBreakersMap.get(primaryBreakerId);
+      if (
+        entry &&
+        entry.panel.bus_type === 'split_bus' &&
+        entry.breaker.device_role === 'lower_bus_main'
+      ) {
+        for (const b of entry.panel.breakers) {
+          if (b.bus_section === 'lower') {
+            set.add(b.id);
+          }
+        }
+      }
+    } else if (selectedRoomId && activeFloor) {
+      for (const fx of activeFloor.fixtures) {
+        if (fx.room_id === selectedRoomId && fx.breaker_id) {
+          set.add(fx.breaker_id);
+        }
+      }
+    }
+
+    return set;
+  }, [
+    hoveredBreakerId,
+    selectedBreakerId,
+    selectedRoomId,
+    activeFloor,
+    allBreakersMap,
+  ]);
+
+  // Compute highlighted room IDs across the active floor from traced breakers
+  const highlightedRoomIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!activeFloor || tracedBreakerIds.size === 0) return set;
+    for (const fx of activeFloor.fixtures) {
+      if (fx.breaker_id && tracedBreakerIds.has(fx.breaker_id) && fx.room_id) {
+        set.add(fx.room_id);
+      }
+    }
+    return set;
+  }, [activeFloor, tracedBreakerIds]);
+
+  // Per-floor match counts when tracing a breaker (shows floor badges when circuits span floors)
+  const floorHitSummary = useMemo(() => {
+    if (tracedBreakerIds.size === 0) return [];
+    return floors
+      .map((f) => ({
+        floor: f,
+        count: f.fixtures.filter(
+          (fx) => fx.breaker_id && tracedBreakerIds.has(fx.breaker_id)
+        ).length,
+      }))
+      .filter((item) => item.count > 0);
+  }, [floors, tracedBreakerIds]);
+
+  function handleSelectBreaker(breaker: Breaker) {
+    setSelectedRoomId(null);
+    setSelectedFixtureId(null);
+    setSelectedBreakerId((prev) => (prev === breaker.id ? null : breaker.id));
+
+    // If breaker feeds a subpanel and no fixtures match directly on current floor, leave panel active;
+    // if fixtures match on another floor only, jump to that floor automatically.
+    const hitsOnActiveFloor =
+      activeFloor?.fixtures.some((fx) => fx.breaker_id === breaker.id) ?? false;
+    if (!hitsOnActiveFloor) {
+      const firstFloorWithHit = floors.find((f) =>
+        f.fixtures.some((fx) => fx.breaker_id === breaker.id)
+      );
+      if (firstFloorWithHit) {
+        setActiveFloorId(firstFloorWithHit.id);
+      }
+    }
+  }
+
+  function handleSelectFixture(fixture: Fixture | null) {
+    setSelectedRoomId(null);
+    setSelectedFixtureId(fixture?.id ?? null);
+    if (!fixture) {
+      setSelectedBreakerId(null);
+      return;
+    }
+    if (fixture.linked_panel_id) {
+      setActivePanelId(fixture.linked_panel_id);
+      setSelectedBreakerId(null);
+      return;
+    }
+    if (fixture.breaker_id) {
+      setSelectedBreakerId(fixture.breaker_id);
+      const owner = allBreakersMap.get(fixture.breaker_id);
+      if (owner) {
+        setActivePanelId(owner.panel.id);
+      }
+    } else {
+      setSelectedBreakerId(null);
+    }
+  }
+
+  function handleSelectRoom(room: Room | null) {
+    setSelectedFixtureId(null);
+    setSelectedBreakerId(null);
+    setSelectedRoomId(room?.id ?? null);
+
+    if (room && activeFloor) {
+      const firstLinked = activeFloor.fixtures.find(
+        (fx) => fx.room_id === room.id && fx.breaker_id
+      );
+      if (firstLinked?.breaker_id) {
+        const owner = allBreakersMap.get(firstLinked.breaker_id);
+        if (owner) setActivePanelId(owner.panel.id);
+      }
+    }
+  }
+
+  function clearTrace() {
+    setSelectedBreakerId(null);
+    setHoveredBreakerId(null);
+    setSelectedFixtureId(null);
+    setSelectedRoomId(null);
+  }
+
+  const selectedFixture =
+    allFixtures.find((f) => f.id === selectedFixtureId) ?? null;
+  const gfciChain =
+    selectedFixture && activeFloor
+      ? getUpstreamGfciChain(selectedFixture, activeFloor.fixtures)
+      : [];
+
+  if (loading) {
+    return (
+      <div className="py-12 text-center text-sm text-slate-400">
+        Loading split trace workspace...
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-500">
+        {error}
+      </div>
+    );
+  }
+
+  if (panels.length === 0 || floors.length === 0) {
+    return (
+      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
+        <Route className="mx-auto mb-3 h-10 w-10 text-amber-500/80" />
+        <h2 className="text-base font-semibold mb-1">Split-View Trace Needs Panels &amp; Floors</h2>
+        <p className="mx-auto max-w-md text-xs text-slate-500 dark:text-slate-400">
+          Add at least one electrical panel on the <strong>Panels</strong> tab and one floor on the <strong>Floors</strong> tab to trace circuits bidirectionally.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Trace Status & Controls Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center gap-2">
+          <Route className="h-4 w-4 text-amber-500" />
+          <span className="text-xs font-semibold">Bidirectional Trace</span>
+
+          {floorHitSummary.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {floorHitSummary.map(({ floor, count }) => (
+                <button
+                  key={floor.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveFloorId(floor.id);
+                    setMobilePane('floor');
+                  }}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    floor.id === activeFloorId
+                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                      : 'bg-amber-500/15 text-amber-500 hover:bg-amber-500/25'
+                  }`}
+                >
+                  {floor.name} ({count})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {selectedFixture && gfciChain.length > 0 && (
+            <span className="text-xs font-medium text-cyan-500">
+              GFCI: {gfciChain.map((g) => g.name).join(' → ')}
+            </span>
+          )}
+
+          {(selectedBreakerId || selectedFixtureId || selectedRoomId) && (
+            <button
+              type="button"
+              onClick={clearTrace}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-[11px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <X className="h-3 w-3" /> Clear
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Mobile basement toggle */}
+          <div className="flex lg:hidden rounded-lg border border-slate-300 p-0.5 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setMobilePane('panel')}
+              className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                mobilePane === 'panel'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-500'
+              }`}
+            >
+              Panel
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane('floor')}
+              className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                mobilePane === 'floor'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-500'
+              }`}
+            >
+              Floor Plan
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setReadOnly((r) => !r)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+              readOnly
+                ? 'border-amber-500/50 bg-amber-500/10 text-amber-500'
+                : 'border-slate-300 dark:border-slate-700'
+            }`}
+          >
+            {readOnly ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+            {readOnly ? 'Trace Lock' : 'Unlocked'}
+          </button>
+
+          {activePanel && (
+            <button
+              type="button"
+              onClick={() => setShowPrint(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Print Directory</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Desktop Split View / Mobile Switcher */}
+      <div className="grid gap-5 lg:grid-cols-2 items-start">
+        {/* Left: Panel */}
+        <div className={`${mobilePane === 'panel' ? 'block' : 'hidden'} lg:block space-y-3`}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {panels.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setActivePanelId(p.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  p.id === activePanelId
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                }`}
+              >
+                <Cpu className="h-3.5 w-3.5" />
+                {p.name}
+              </button>
+            ))}
+          </div>
+
+          {activePanel && (
+            <PanelBoard
+              panel={activePanel}
+              warnings={activePanel.warnings}
+              selectedBreakerId={selectedBreakerId}
+              highlightedBreakerIds={tracedBreakerIds}
+              onSelectBreaker={handleSelectBreaker}
+              onHoverBreaker={(b) => setHoveredBreakerId(b?.id ?? null)}
+              onClickEmptySlot={() => {}}
+              onJumpToPanel={(pid) => setActivePanelId(pid)}
+            />
+          )}
+        </div>
+
+        {/* Right: Floor Plan */}
+        <div className={`${mobilePane === 'floor' ? 'block' : 'hidden'} lg:block space-y-3`}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {floors.map((f) => {
+              const hitCount = f.fixtures.filter(
+                (fx) => fx.breaker_id && tracedBreakerIds.has(fx.breaker_id)
+              ).length;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setActiveFloorId(f.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                    f.id === activeFloorId
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                      : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  {f.name}
+                  {hitCount > 0 && (
+                    <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-slate-950">
+                      {hitCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {activeFloor && (
+            <FloorCanvas
+              floor={activeFloor}
+              toolMode="select"
+              readOnly={readOnly}
+              showGrid={false}
+              colorByCircuit={true}
+              unassignedOnly={false}
+              generatorOnly={false}
+              zoom={1}
+              selectedRoomId={selectedRoomId}
+              selectedFixtureId={selectedFixtureId}
+              highlightedBreakerIds={tracedBreakerIds}
+              highlightedRoomIds={highlightedRoomIds}
+              onSelectRoom={handleSelectRoom}
+              onEditRoom={() => {}}
+              onSelectFixture={handleSelectFixture}
+              onEditFixture={() => {}}
+              onCreateRectRoom={() => {}}
+              onCreatePolygonRoom={() => {}}
+              onMoveResizeRoom={() => {}}
+              onPlacePin={() => {}}
+              onMoveFixture={() => {}}
+            />
+          )}
+
+          {selectedFixture && (
+            <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <strong>{selectedFixture.name}</strong>
+              {selectedFixture.breaker_id && allBreakersMap.has(selectedFixture.breaker_id) ? (
+                <span className="ml-2 text-slate-500 dark:text-slate-300">
+                  → {allBreakersMap.get(selectedFixture.breaker_id)!.panel.name} · Breaker #
+                  {formatSlotSummary(
+                    allBreakersMap.get(selectedFixture.breaker_id)!.breaker.slots
+                  )}{' '}
+                  ({allBreakersMap.get(selectedFixture.breaker_id)!.breaker.label})
+                </span>
+              ) : (
+                <span className="ml-2 text-amber-500">Unassigned fixture</span>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showPrint && activePanel && (
+        <PrintDirectory panel={activePanel} onClose={() => setShowPrint(false)} />
+      )}
+    </div>
+  );
+}

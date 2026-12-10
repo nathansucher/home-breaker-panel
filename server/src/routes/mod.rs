@@ -1,9 +1,11 @@
 pub mod accessories;
 pub mod auth;
+pub mod backup;
 pub mod breakers;
 pub mod fixtures;
 pub mod floors;
 pub mod health;
 pub mod panels;
 pub mod rooms;
+pub mod search;
 pub mod uploads;
