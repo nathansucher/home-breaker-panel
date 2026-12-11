@@ -385,6 +385,7 @@ export function FloorsView({
                     ? 'border-indigo-500/50 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
                     : 'border-slate-300 dark:border-slate-700'
                 }`}
+                title="Color fixture pins by their assigned breaker circuit color (instead of fixture type)"
               >
                 <Palette className="h-3.5 w-3.5" />
                 By Circuit
@@ -413,6 +414,7 @@ export function FloorsView({
                     ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
                     : 'border-slate-300 dark:border-slate-700'
                 }`}
+                title="Highlight only fixtures on generator-backed circuits (dims others)"
               >
                 <Flame className="h-3.5 w-3.5" />
                 Gen
