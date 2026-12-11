@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeftRight,
@@ -32,13 +32,18 @@ interface AppShellProps {
 
 export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('panels');
+  const jumpSeqRef = useRef(0);
   const [panelJump, setPanelJump] = useState<{
     panelId: string;
     breakerId: string | null;
+    accessoryId?: string | null;
+    jumpNonce: number;
   } | null>(null);
   const [floorJump, setFloorJump] = useState<{
     floorId: string;
     fixtureId: string | null;
+    roomId?: string | null;
+    jumpNonce: number;
   } | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
@@ -180,6 +185,8 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             key={`panels-${refreshNonce}`}
             initialPanelId={panelJump?.panelId ?? null}
             initialSelectedBreakerId={panelJump?.breakerId ?? null}
+            initialSelectedAccessoryId={panelJump?.accessoryId ?? null}
+            initialJumpNonce={panelJump?.jumpNonce ?? 0}
           />
         )}
 
@@ -188,8 +195,15 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             key={`floors-${refreshNonce}`}
             initialFloorId={floorJump?.floorId ?? null}
             initialSelectedFixtureId={floorJump?.fixtureId ?? null}
+            initialSelectedRoomId={floorJump?.roomId ?? null}
+            initialJumpNonce={floorJump?.jumpNonce ?? 0}
             onOpenPanel={(panelId, breakerId = null) => {
-              setPanelJump({ panelId, breakerId });
+              setPanelJump({
+                panelId,
+                breakerId,
+                accessoryId: null,
+                jumpNonce: ++jumpSeqRef.current,
+              });
               setActiveTab('panels');
             }}
           />
@@ -242,12 +256,22 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
 
       {showSearch && (
         <SearchPalette
-          onSelectPanel={(panelId, breakerId = null) => {
-            setPanelJump({ panelId, breakerId });
+          onSelectPanel={(panelId, breakerId = null, accessoryId = null) => {
+            setPanelJump({
+              panelId,
+              breakerId,
+              accessoryId,
+              jumpNonce: ++jumpSeqRef.current,
+            });
             setActiveTab('panels');
           }}
-          onSelectFloor={(floorId, fixtureId = null) => {
-            setFloorJump({ floorId, fixtureId });
+          onSelectFloor={(floorId, fixtureId = null, roomId = null) => {
+            setFloorJump({
+              floorId,
+              fixtureId,
+              roomId,
+              jumpNonce: ++jumpSeqRef.current,
+            });
             setActiveTab('floors');
           }}
           onClose={() => setShowSearch(false)}

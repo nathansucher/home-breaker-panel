@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, HelpCircle, Plus, ShieldAlert, Trash2, Wrench } from 'lucide-react';
 import { createAccessory, deleteAccessory, updateAccessory } from '../../api/panels';
 import { ApiError } from '../../api/client';
@@ -16,13 +16,16 @@ interface AccessoriesDrawerProps {
   panel: PanelDetail;
   onChanged: () => void;
   readOnly?: boolean;
+  highlightedAccessoryId?: string | null;
 }
 
 export function AccessoriesDrawer({
   panel,
   onChanged,
   readOnly = false,
+  highlightedAccessoryId = null,
 }: AccessoriesDrawerProps) {
+  const itemRefs = useRef(new Map<string, HTMLDivElement>());
   const [editing, setEditing] = useState<PanelAccessory | null>(null);
   const [showForm, setShowForm] = useState(false);
 
@@ -51,6 +54,12 @@ export function AccessoriesDrawer({
       setError(null);
     }
   }, [readOnly]);
+
+  useEffect(() => {
+    if (!highlightedAccessoryId) return;
+    const el = itemRefs.current.get(highlightedAccessoryId);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [highlightedAccessoryId, panel.id]);
 
   function openNew() {
     setEditing(null);
@@ -156,11 +165,21 @@ export function AccessoriesDrawer({
         </p>
       ) : (
         <div className="space-y-2">
-          {panel.accessories.map((acc) => (
+          {panel.accessories.map((acc) => {
+            const isHighlighted = acc.id === highlightedAccessoryId;
+            return (
             <div
               key={acc.id}
+              ref={(el) => {
+                if (el) itemRefs.current.set(acc.id, el);
+                else itemRefs.current.delete(acc.id);
+              }}
               onClick={readOnly ? undefined : () => openEdit(acc)}
-              className={`flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60 ${
+              className={`flex items-start justify-between gap-3 rounded-xl border bg-slate-50 p-3 dark:bg-slate-950/60 ${
+                isHighlighted
+                  ? 'border-amber-400 ring-2 ring-amber-400'
+                  : 'border-slate-200 dark:border-slate-800'
+              } ${
                 readOnly ? '' : 'cursor-pointer transition hover:border-amber-500/60'
               }`}
             >
@@ -200,7 +219,8 @@ export function AccessoriesDrawer({
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

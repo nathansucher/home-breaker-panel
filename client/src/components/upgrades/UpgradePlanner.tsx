@@ -1,18 +1,22 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
+  Copy,
+  Filter,
   PackageCheck,
   Plus,
   Printer,
   RotateCcw,
+  Search,
   Trash2,
   X,
   Zap,
+  AlertTriangle,
+  ArrowLeftRight,
 } from 'lucide-react';
-import { listPanels } from '../../api/panels';
+import { createBreaker, listPanels } from '../../api/panels';
 import {
   carryOverAccessory,
   createUpgrade,
@@ -37,7 +41,15 @@ import {
   UpgradeDetail,
   UpgradeSummary,
 } from '../../types/upgrade';
-import { formatSlotSummary } from '../../utils/panelGeometry';
+import {
+  BreakerGeometryMode,
+  detectBreakerGeometryMode,
+  findCompatibleFreeSlots,
+  findFirstOpenSlot,
+  formatSlotSummary,
+  getBusSectionForSlot,
+  getClaimedHalfSlots,
+} from '../../utils/panelGeometry';
 import { AccessoriesDrawer } from '../panel/AccessoriesDrawer';
 import { BreakerEditorModal } from '../panel/BreakerEditorModal';
 import { PanelBoard } from '../panel/PanelBoard';
@@ -110,6 +122,12 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   const [savingMeta, setSavingMeta] = useState(false);
   const [metaSaveStatus, setMetaSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [flushingBeforeOpen, setFlushingBeforeOpen] = useState(false);
+  const [unmappedOnly, setUnmappedOnly] = useState(false);
+  const [autoMapping, setAutoMapping] = useState(false);
+  const [autoMapNotice, setAutoMapNotice] = useState<{
+    tone: 'info' | 'warning';
+    text: string;
+  } | null>(null);
 
   const detailRef = useRef<UpgradeDetail | null>(null);
   detailRef.current = detail;
@@ -303,6 +321,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     const ok = await flushPendingChanges();
     if (!ok) return;
     pendingMetaPromiseRef.current = null;
+    setAutoMapNotice(null);
     selectedIdRef.current = id;
     setSelectedId(id);
     await refreshAll(id);
@@ -386,6 +405,297 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     }
   }
 
+  async function handleAutoMap() {
+    if (!detail || isLocked || autoMapping) return;
+    const targetUpgradeId = detail.id;
+    setAutoMapping(true);
+    setError(null);
+    setAutoMapNotice(null);
+
+    try {
+      const ok = await flushPendingChanges();
+      if (!ok) return;
+
+      const latest = detailRef.current;
+      if (
+        !latest ||
+        latest.id !== targetUpgradeId ||
+        latest.status === 'completed' ||
+        latest.status === 'cancelled'
+      ) {
+        return;
+      }
+      const outcome = await enqueueUpgradeMutation(async () => {
+        const mappedSourceIds = new Set(
+          latest.mappings.map((m) => m.source_breaker_id)
+        );
+        const mappedTargetIds = new Set(
+          latest.mappings
+            .map((m) => m.target_breaker_id)
+            .filter((id): id is string => Boolean(id))
+        );
+
+        const unmappedSources = latest.source_panel.breakers.filter(
+          (b) => b.device_role !== 'blank' && !mappedSourceIds.has(b.id)
+        );
+        if (unmappedSources.length === 0) {
+          return {
+            matched: 0,
+            cloned: 0,
+            skipped: [] as string[],
+            updated: null as UpgradeDetail | null,
+            upsertedOk: true,
+          };
+        }
+
+        const availableTargets = latest.target_panel.breakers.filter(
+          (b) => b.device_role !== 'blank' && !mappedTargetIds.has(b.id)
+        );
+        const usedTargetIds = new Set<string>(mappedTargetIds);
+        const claimedHalfSlots = getClaimedHalfSlots(latest.target_panel);
+        let hasLowerBusMain = latest.target_panel.breakers.some(
+          (b) => b.device_role === 'lower_bus_main'
+        );
+
+        const newMappings: {
+          source_breaker_id: string;
+          target_breaker_id: string;
+          action: MappingAction;
+          cutover_notes: string;
+        }[] = [];
+        const skipped: string[] = [];
+        let matched = 0;
+        let cloned = 0;
+
+        for (const src of unmappedSources) {
+          const srcName = src.label.trim() || `#${formatSlotSummary(src.slots)}`;
+          const normalizedLabel = src.label.trim().toLowerCase();
+
+          // 1. Try matching an existing unmapped target breaker
+          const matchedTarget = normalizedLabel
+            ? availableTargets.find(
+                (tb) =>
+                  !usedTargetIds.has(tb.id) &&
+                  tb.label.trim().toLowerCase() === normalizedLabel &&
+                  tb.poles === src.poles &&
+                  (src.amperage === null ||
+                    tb.amperage === null ||
+                    tb.amperage === src.amperage)
+              )
+            : undefined;
+
+          if (matchedTarget) {
+            usedTargetIds.add(matchedTarget.id);
+            newMappings.push({
+              source_breaker_id: src.id,
+              target_breaker_id: matchedTarget.id,
+              action: 'move',
+              cutover_notes: '',
+            });
+            matched += 1;
+            continue;
+          }
+
+          // 2. Otherwise clone onto free compatible target panel slots
+          if (src.device_role === 'lower_bus_main') {
+            if (latest.target_panel.bus_type !== 'split_bus') {
+              skipped.push(
+                `${srcName}: Lower-Bus Main cannot be cloned to a non-split-bus panel (retire it instead)`
+              );
+              continue;
+            }
+            if (hasLowerBusMain) {
+              skipped.push(`${srcName}: Target panel already has a Lower-Bus Main`);
+              continue;
+            }
+          }
+
+          const srcMode = detectBreakerGeometryMode(src, latest.source_panel);
+          let modesToTry: BreakerGeometryMode[];
+          if (src.poles === 1) {
+            modesToTry = srcMode === 'tandem' ? ['tandem', '1p_full'] : ['1p_full'];
+          } else if (src.poles === 2) {
+            if (
+              latest.target_panel.phase_layout === 'split_columns' &&
+              latest.target_panel.column_layout !== 'single'
+            ) {
+              modesToTry = ['2p_horizontal'];
+            } else if (srcMode === 'quad_2p') {
+              modesToTry = ['quad_2p', '2p_vertical'];
+            } else {
+              modesToTry = ['2p_vertical'];
+            }
+          } else {
+            modesToTry = ['3p_vertical'];
+          }
+
+          let chosenSlots = null;
+          let chosenMode: BreakerGeometryMode = modesToTry[0];
+          for (const candidateMode of modesToTry) {
+            const slots = findCompatibleFreeSlots(
+              latest.target_panel,
+              claimedHalfSlots,
+              candidateMode,
+              {
+                busSection:
+                  src.device_role === 'lower_bus_main' ? 'upper' : undefined,
+                allowSamePhase: src.device_role === 'spare',
+              }
+            );
+            if (slots) {
+              chosenSlots = slots;
+              chosenMode = candidateMode;
+              break;
+            }
+          }
+
+          if (!chosenSlots) {
+            skipped.push(`${srcName}: No compatible open slots on target panel`);
+            continue;
+          }
+
+          const poles: 1 | 2 | 3 =
+            chosenMode === '1p_full' || chosenMode === 'tandem'
+              ? 1
+              : chosenMode === '3p_vertical'
+                ? 3
+                : 2;
+          const busSection = getBusSectionForSlot(
+            latest.target_panel,
+            chosenSlots[0].slot_number
+          );
+          const safeTargetPanelId =
+            src.device_role === 'subpanel_feeder' &&
+            src.target_panel_id &&
+            src.target_panel_id !== latest.target_panel.id &&
+            activePanels.some((p) => p.id === src.target_panel_id)
+              ? src.target_panel_id
+              : null;
+
+          try {
+            const created = await createBreaker(latest.target_panel.id, {
+              bus_section: busSection,
+              handle_tie_group: src.handle_tie_group,
+              poles,
+              amperage: src.amperage,
+              circuit_voltage: src.circuit_voltage,
+              wire_gauge: src.wire_gauge,
+              conductor_material: src.conductor_material,
+              is_grounded: src.is_grounded,
+              is_generator_backed: src.is_generator_backed,
+              protection_type: src.protection_type,
+              device_role: src.device_role,
+              target_panel_id: safeTargetPanelId,
+              label: src.label,
+              category: src.category,
+              color: src.color,
+              is_on: src.is_on,
+              notes: src.notes,
+              slots: chosenSlots,
+            });
+
+            for (const s of created.slots) {
+              claimedHalfSlots.add(`${s.slot_number}:${s.half_slot}`);
+            }
+            if (created.device_role === 'lower_bus_main') {
+              hasLowerBusMain = true;
+            }
+
+            newMappings.push({
+              source_breaker_id: src.id,
+              target_breaker_id: created.id,
+              action: 'move',
+              cutover_notes: '',
+            });
+            cloned += 1;
+          } catch (err) {
+            const reason =
+              err instanceof ApiError ? err.message : 'Failed to create target breaker';
+            skipped.push(`${srcName}: ${reason}`);
+          }
+        }
+
+        if (newMappings.length === 0) {
+          return {
+            matched,
+            cloned,
+            skipped,
+            updated: null as UpgradeDetail | null,
+            upsertedOk: true,
+          };
+        }
+
+        try {
+          const updated = await upsertUpgradeMappings(targetUpgradeId, newMappings);
+          if (updated.id === selectedIdRef.current) {
+            detailRef.current = updated;
+            setDetail(updated);
+          }
+          return { matched, cloned, skipped, updated, upsertedOk: true };
+        } catch (err) {
+          const msg =
+            err instanceof ApiError ? err.message : 'Failed to save auto-mapped links.';
+          skipped.push(msg);
+          return {
+            matched,
+            cloned,
+            skipped,
+            updated: null as UpgradeDetail | null,
+            upsertedOk: false,
+          };
+        }
+      });
+
+      if (
+        targetUpgradeId === selectedIdRef.current &&
+        (!outcome.upsertedOk || (outcome.cloned > 0 && !outcome.updated))
+      ) {
+        await refreshAll(targetUpgradeId);
+      }
+
+      if (targetUpgradeId !== selectedIdRef.current) return;
+
+      if (!outcome.upsertedOk) {
+        const clonedNote =
+          outcome.cloned > 0
+            ? ` (${outcome.cloned} cloned breaker(s) were created on the target panel and remain unmapped)`
+            : '';
+        setError(
+          `Failed to save auto-mapped circuit links${clonedNote}: ${outcome.skipped.join('; ')}`
+        );
+        return;
+      }
+
+      const mappedTotal = outcome.matched + outcome.cloned;
+      if (mappedTotal === 0 && outcome.skipped.length === 0) {
+        setAutoMapNotice({
+          tone: 'info',
+          text: 'All non-blank source circuits are already mapped.',
+        });
+      } else if (mappedTotal === 0) {
+        setError(`Could not auto-map remaining circuits: ${outcome.skipped.join('; ')}`);
+      } else {
+        const parts: string[] = [];
+        if (outcome.matched > 0) parts.push(`${outcome.matched} matched existing`);
+        if (outcome.cloned > 0) parts.push(`${outcome.cloned} cloned to open slots`);
+        const base = `Auto-mapped ${mappedTotal} circuit(s) (${parts.join(', ')}).`;
+        setAutoMapNotice({
+          tone: outcome.skipped.length > 0 ? 'warning' : 'info',
+          text:
+            outcome.skipped.length > 0
+              ? `${base} Skipped ${outcome.skipped.length}: ${outcome.skipped.join('; ')}`
+              : base,
+        });
+      }
+    } catch (err) {
+      if (targetUpgradeId === selectedIdRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Auto-map failed.');
+      }
+    } finally {
+      setAutoMapping(false);
+    }
+  }
+
   const isLocked =
     detail?.status === 'completed' || detail?.status === 'cancelled';
 
@@ -399,6 +709,30 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
       !isLocked &&
       (electricianNotes !== detail.electrician_notes ||
         !checklistsEqual(checklist, persistedChecklist))
+  );
+
+  const nonBlankSourceBreakers = useMemo(
+    () =>
+      detail?.source_panel.breakers.filter((b) => b.device_role !== 'blank') ?? [],
+    [detail]
+  );
+
+  const mappedSourceIds = useMemo(
+    () => new Set(detail?.mappings.map((m) => m.source_breaker_id) ?? []),
+    [detail]
+  );
+
+  const unmappedSourceCount = useMemo(
+    () => nonBlankSourceBreakers.filter((b) => !mappedSourceIds.has(b.id)).length,
+    [nonBlankSourceBreakers, mappedSourceIds]
+  );
+
+  const displayedSourceBreakers = useMemo(
+    () =>
+      unmappedOnly
+        ? nonBlankSourceBreakers.filter((b) => !mappedSourceIds.has(b.id))
+        : nonBlankSourceBreakers,
+    [unmappedOnly, nonBlankSourceBreakers, mappedSourceIds]
   );
 
   if (loading) {
@@ -580,7 +914,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
             {/* Left: Source Circuits + Mapping Controls */}
             <div className="space-y-4">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="mb-3 flex items-center justify-between">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold">
                       Source: {detail.source_panel.name}
@@ -589,12 +923,85 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                       Map each live circuit to a breaker in {detail.target_panel.name} or mark retired.
                     </p>
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void flushPendingChanges().then((ok) => {
+                          if (ok) setUnmappedOnly((v) => !v);
+                        });
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                        unmappedOnly
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Filter className="h-3 w-3" />
+                      Unmapped only
+                      <span className="rounded-sm bg-slate-200 px-1 py-0.2 text-[10px] font-mono dark:bg-slate-800">
+                        {unmappedSourceCount}/{nonBlankSourceBreakers.length}
+                      </span>
+                    </button>
+
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        disabled={autoMapping || unmappedSourceCount === 0}
+                        onClick={() => void handleAutoMap()}
+                        title="Match existing unmapped target breakers or clone remaining source circuits onto open target slots"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-600 hover:bg-amber-500/25 disabled:opacity-40 dark:text-amber-300"
+                      >
+                        <Copy className="h-3 w-3" />
+                        {autoMapping ? 'Auto-mapping...' : 'Clone / Auto-map'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
+                {autoMapNotice && (
+                  <div
+                    className={`mb-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                      autoMapNotice.tone === 'warning'
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-200'
+                        : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    <span>{autoMapNotice.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAutoMapNotice(null)}
+                      aria-label="Dismiss auto-map summary"
+                      className="shrink-0 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 <div className="space-y-2.5">
-                  {detail.source_panel.breakers
-                    .filter((b) => b.device_role !== 'blank')
-                    .map((src) => (
+                  {displayedSourceBreakers.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                      {unmappedOnly && nonBlankSourceBreakers.length > 0 ? (
+                        <>
+                          <p className="mb-2 font-medium text-emerald-600 dark:text-emerald-400">
+                            All {nonBlankSourceBreakers.length} source circuit(s) are mapped!
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setUnmappedOnly(false)}
+                            className="rounded-lg border border-slate-300 px-3 py-1 text-[11px] font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                          >
+                            Show all circuits
+                          </button>
+                        </>
+                      ) : (
+                        <p>No non-blank source circuits found on {detail.source_panel.name}.</p>
+                      )}
+                    </div>
+                  ) : (
+                    displayedSourceBreakers.map((src) => (
                       <SourceBreakerMappingRow
                         key={`${detail.id}:${src.id}`}
                         upgrade={detail}
@@ -605,7 +1012,8 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                         onUpdated={handleRowUpdated}
                         onError={setError}
                       />
-                    ))}
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -818,17 +1226,15 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                 {!isLocked && (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const open = findFirstOpenSlot(detail.target_panel);
                       setTargetBreakerModal({
                         breaker: null,
-                        slot: 1,
-                        half: 'A',
-                        busSection:
-                          detail.target_panel.bus_type === 'split_bus'
-                            ? 'upper'
-                            : 'main',
-                      })
-                    }
+                        slot: open.slot,
+                        half: open.half,
+                        busSection: open.busSection,
+                      });
+                    }}
                     className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -1259,46 +1665,23 @@ function SourceBreakerMappingRow({
               Circuit will be decommissioned on cutover
             </div>
           ) : action === 'split' ? (
-            <div className="flex flex-wrap gap-1.5">
-              {targetChoices.length === 0 ? (
-                <span className="text-[11px] text-slate-400">
-                  Add breakers to target panel first
-                </span>
-              ) : (
-                targetChoices.map((tb) => {
-                  const checked = targetIds.includes(tb.id);
-                  return (
-                    <label
-                      key={tb.id}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] cursor-pointer ${
-                        checked
-                          ? 'border-amber-500 bg-amber-500/15 text-amber-400'
-                          : 'border-slate-300 dark:border-slate-700'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={saving}
-                        checked={checked}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? targetIdsRef.current.includes(tb.id)
-                              ? targetIdsRef.current
-                              : [...targetIdsRef.current, tb.id]
-                            : targetIdsRef.current.filter((id) => id !== tb.id);
-                          targetIdsRef.current = next;
-                          setTargetIds(next);
-                          if (next.length > 0) {
-                            void saveMapping('split', next, cutoverNotesRef.current);
-                          }
-                        }}
-                      />
-                      #{formatSlotSummary(tb.slots)} {tb.label || 'Unnamed'}
-                    </label>
-                  );
-                })
-              )}
-            </div>
+            <SplitTargetPicker
+              targetChoices={targetChoices}
+              selectedIds={targetIds}
+              disabled={saving}
+              onToggle={(tid, checked) => {
+                const next = checked
+                  ? targetIdsRef.current.includes(tid)
+                    ? targetIdsRef.current
+                    : [...targetIdsRef.current, tid]
+                  : targetIdsRef.current.filter((id) => id !== tid);
+                targetIdsRef.current = next;
+                setTargetIds(next);
+                if (next.length > 0) {
+                  void saveMapping('split', next, cutoverNotesRef.current);
+                }
+              }}
+            />
           ) : (
             <select
               value={targetIds[0] ?? ''}
@@ -1386,6 +1769,165 @@ function SourceBreakerMappingRow({
           placeholder="Cutover note (e.g., Top entry short wire — land in upper 10 slots)"
           className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-900"
         />
+      )}
+    </div>
+  );
+}
+
+function SplitTargetPicker({
+  targetChoices,
+  selectedIds,
+  disabled,
+  onToggle,
+}: {
+  targetChoices: Breaker[];
+  selectedIds: string[];
+  disabled: boolean;
+  onToggle: (targetId: string, checked: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [filterText, setFilterText] = useState('');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleOutside(e: MouseEvent) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  if (targetChoices.length === 0) {
+    return (
+      <span className="text-[11px] text-slate-400">
+        Add breakers to target panel first
+      </span>
+    );
+  }
+
+  const selectedBreakers = selectedIds
+    .map((id) => targetChoices.find((b) => b.id === id))
+    .filter((b): b is Breaker => Boolean(b));
+
+  const query = filterText.trim().toLowerCase();
+  const filteredChoices = query
+    ? targetChoices.filter((tb) => {
+        const slotStr = formatSlotSummary(tb.slots).toLowerCase();
+        const labelStr = (tb.label || 'unnamed').toLowerCase();
+        return slotStr.includes(query) || labelStr.includes(query);
+      })
+    : targetChoices;
+
+  return (
+    <div ref={containerRef} className="relative space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1">
+        {selectedBreakers.map((tb) => (
+          <span
+            key={tb.id}
+            className="inline-flex items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-300"
+          >
+            <span>
+              #{formatSlotSummary(tb.slots)} {tb.label || 'Unnamed'}
+            </span>
+            {!disabled && (
+              <button
+                type="button"
+                aria-label={`Remove ${tb.label || `Slot #${formatSlotSummary(tb.slots)}`}`}
+                onClick={() => onToggle(tb.id, false)}
+                className="rounded-xs hover:text-red-500"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </span>
+        ))}
+
+        <button
+          type="button"
+          disabled={disabled}
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          <span>
+            {selectedBreakers.length > 0
+              ? `Edit targets (${selectedBreakers.length})`
+              : 'Pick targets...'}
+          </span>
+          <ChevronDown className="h-3 w-3" />
+        </button>
+      </div>
+
+      {open && (
+        <div className="absolute left-0 top-full z-30 mt-1 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+          <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-950">
+            <Search className="h-3 w-3 text-slate-400" />
+            <input
+              type="text"
+              autoFocus
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder="Filter by slot or label..."
+              className="w-full bg-transparent text-[11px] outline-none placeholder:text-slate-400"
+            />
+          </div>
+
+          <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+            {filteredChoices.length === 0 ? (
+              <p className="py-3 text-center text-[11px] text-slate-400">
+                No matching target breakers.
+              </p>
+            ) : (
+              filteredChoices.map((tb) => {
+                const checked = selectedIds.includes(tb.id);
+                return (
+                  <label
+                    key={tb.id}
+                    className={`flex items-center gap-2 rounded-lg px-2 py-1 text-[11px] cursor-pointer ${
+                      checked
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={disabled}
+                      checked={checked}
+                      onChange={(e) => onToggle(tb.id, e.target.checked)}
+                    />
+                    <span className="truncate">
+                      #{formatSlotSummary(tb.slots)} · {tb.label || 'Unnamed'} (
+                      {tb.amperage ?? '—'}A)
+                    </span>
+                  </label>
+                );
+              })
+            )}
+          </div>
+
+          <div className="mt-1.5 flex justify-end border-t border-slate-200 pt-1.5 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              Done
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
