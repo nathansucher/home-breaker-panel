@@ -164,7 +164,8 @@ export function FloorsView({
 
   async function handleMoveResizeRoom(
     room: Room,
-    next: { x: number; y: number; width: number; height: number; points: Point2D[] | null }
+    next: { x: number; y: number; width: number; height: number; points: Point2D[] | null },
+    isWholeRoomMove: boolean
   ) {
     if (!detail) return;
     try {
@@ -173,7 +174,7 @@ export function FloorsView({
         ...next,
         color: room.color,
         notes: room.notes,
-        translate_fixtures: movePinsWithRoom,
+        translate_fixtures: movePinsWithRoom && isWholeRoomMove,
       });
       await refreshAll(detail.id);
     } catch (err) {
@@ -582,6 +583,21 @@ export function FloorsView({
           onSaved={(saved) => {
             setShowFloorModal(null);
             refreshAll(saved.id);
+          }}
+          onBackgroundChanged={(updated) => {
+            setDetail(updated);
+            setFloors((prev) =>
+              prev.map((f) =>
+                f.id === updated.id
+                  ? {
+                      ...f,
+                      background_image: updated.background_image,
+                      background_opacity: updated.background_opacity,
+                      updated_at: updated.updated_at,
+                    }
+                  : f
+              )
+            );
           }}
           onDeleted={() => {
             setShowFloorModal(null);
