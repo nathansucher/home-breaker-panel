@@ -1,4 +1,4 @@
-import { MouseEvent as ReactMouseEvent, useRef, useState } from 'react';
+import { MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FIXTURE_TYPE_META,
   Fixture,
@@ -7,7 +7,12 @@ import {
   Room,
 } from '../../types/floor';
 import { safeHexColor } from '../../utils/color';
-import { polygonBounds, snapToGrid } from '../../utils/floorGeometry';
+import {
+  dedupePolygonPoints,
+  isValidPolygon,
+  polygonBounds,
+  snapToGrid,
+} from '../../utils/floorGeometry';
 
 export type FloorToolMode = 'select' | 'draw_room' | 'draw_polygon' | 'place_pin';
 
@@ -33,7 +38,8 @@ interface FloorCanvasProps {
   onCreatePolygonRoom: (points: Point2D[]) => void;
   onMoveResizeRoom: (
     room: Room,
-    next: { x: number; y: number; width: number; height: number; points: Point2D[] | null }
+    next: { x: number; y: number; width: number; height: number; points: Point2D[] | null },
+    isWholeRoomMove: boolean
   ) => void;
   onPlacePin: (x: number, y: number) => void;
   onMoveFixture: (fixture: Fixture, x: number, y: number) => void;
@@ -78,6 +84,26 @@ type DragState =
     }
   | null;
 
+function clientToSvgPoint(
+  svg: SVGSVGElement | null,
+  clientX: number,
+  clientY: number,
+  canvasWidth: number,
+  canvasHeight: number,
+  snap = true
+): Point2D {
+  if (!svg) return { x: 0, y: 0 };
+  const rect = svg.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
+  const rawX = ((clientX - rect.left) / rect.width) * canvasWidth;
+  const rawY = ((clientY - rect.top) / rect.height) * canvasHeight;
+  const clampedX = Math.max(0, Math.min(canvasWidth, rawX));
+  const clampedY = Math.max(0, Math.min(canvasHeight, rawY));
+  return snap
+    ? { x: snapToGrid(clampedX), y: snapToGrid(clampedY) }
+    : { x: Math.round(clampedX), y: Math.round(clampedY) };
+}
+
 export function FloorCanvas({
   floor,
   toolMode,
@@ -104,20 +130,204 @@ export function FloorCanvas({
 }: FloorCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<DragState>(null);
+  const dragRef = useRef<DragState>(null);
   const [polyDraft, setPolyDraft] = useState<Point2D[]>([]);
+  const [polyError, setPolyError] = useState<string | null>(null);
   const [cursorPt, setCursorPt] = useState<Point2D | null>(null);
 
+  const callbacksRef = useRef({
+    onCreateRectRoom,
+    onMoveResizeRoom,
+    onMoveFixture,
+  });
+  callbacksRef.current = {
+    onCreateRectRoom,
+    onMoveResizeRoom,
+    onMoveFixture,
+  };
+
+  function startDrag(next: DragState) {
+    dragRef.current = next;
+    setDrag(next);
+  }
+
+  useEffect(() => {
+    setPolyDraft([]);
+    setPolyError(null);
+  }, [floor.id, toolMode, readOnly]);
+
+  useEffect(() => {
+    dragRef.current = null;
+    setDrag(null);
+  }, [floor.id, readOnly]);
+
+  const isDragging = drag !== null;
+
+  useLayoutEffect(() => {
+    if (!isDragging) return;
+
+    function handleWindowMouseMove(e: MouseEvent) {
+      const active = dragRef.current;
+      const svg = svgRef.current;
+      if (!active || !svg) return;
+
+      const pt = clientToSvgPoint(
+        svg,
+        e.clientX,
+        e.clientY,
+        floor.canvas_width,
+        floor.canvas_height,
+        true
+      );
+
+      let next: DragState = null;
+      if (active.kind === 'draw_rect') {
+        next = { ...active, curr: pt };
+      } else if (active.kind === 'move_room') {
+        const dx = pt.x - active.startMouse.x;
+        const dy = pt.y - active.startMouse.y;
+        next = { ...active, currDx: dx, currDy: dy };
+      } else if (active.kind === 'resize_room') {
+        const dw = pt.x - active.startMouse.x;
+        const dh = pt.y - active.startMouse.y;
+        next = {
+          ...active,
+          currW: Math.max(40, snapToGrid(active.origW + dw)),
+          currH: Math.max(40, snapToGrid(active.origH + dh)),
+        };
+      } else if (active.kind === 'drag_vertex') {
+        const nextPts = active.points.map((p, idx) =>
+          idx === active.vertexIdx ? pt : p
+        );
+        next = { ...active, points: nextPts };
+      } else if (active.kind === 'move_fixture') {
+        const freePt = clientToSvgPoint(
+          svg,
+          e.clientX,
+          e.clientY,
+          floor.canvas_width,
+          floor.canvas_height,
+          false
+        );
+        next = { ...active, x: freePt.x, y: freePt.y };
+      }
+
+      if (next) {
+        dragRef.current = next;
+        setDrag(next);
+      }
+    }
+
+    function handleWindowMouseUp() {
+      const active = dragRef.current;
+      if (!active) return;
+      dragRef.current = null;
+      setDrag(null);
+
+      const cbs = callbacksRef.current;
+      if (active.kind === 'draw_rect') {
+        const x = Math.min(active.start.x, active.curr.x);
+        const y = Math.min(active.start.y, active.curr.y);
+        const width = Math.abs(active.curr.x - active.start.x);
+        const height = Math.abs(active.curr.y - active.start.y);
+        if (width >= 40 && height >= 40) {
+          cbs.onCreateRectRoom({ x, y, width, height });
+        }
+      } else if (active.kind === 'move_room') {
+        if (active.currDx !== 0 || active.currDy !== 0) {
+          const nextPoints = active.origPoints
+            ? active.origPoints.map((p) => ({
+                x: p.x + active.currDx,
+                y: p.y + active.currDy,
+              }))
+            : null;
+          cbs.onMoveResizeRoom(
+            active.room,
+            {
+              x: active.origX + active.currDx,
+              y: active.origY + active.currDy,
+              width: active.room.width,
+              height: active.room.height,
+              points: nextPoints,
+            },
+            true
+          );
+        }
+      } else if (active.kind === 'resize_room') {
+        if (active.currW !== active.room.width || active.currH !== active.room.height) {
+          cbs.onMoveResizeRoom(
+            active.room,
+            {
+              x: active.room.x,
+              y: active.room.y,
+              width: active.currW,
+              height: active.currH,
+              points: null,
+            },
+            false
+          );
+        }
+      } else if (active.kind === 'drag_vertex') {
+        const origPoints = active.room.points ?? [];
+        const cleanPoints = dedupePolygonPoints(active.points);
+        const pointsChanged =
+          cleanPoints.length !== origPoints.length ||
+          cleanPoints.some(
+            (p, idx) => p.x !== origPoints[idx].x || p.y !== origPoints[idx].y
+          );
+        if (pointsChanged && isValidPolygon(cleanPoints)) {
+          const bounds = polygonBounds(cleanPoints);
+          cbs.onMoveResizeRoom(
+            active.room,
+            {
+              ...bounds,
+              points: cleanPoints,
+            },
+            false
+          );
+        }
+      } else if (active.kind === 'move_fixture') {
+        if (active.x !== active.fixture.x || active.y !== active.fixture.y) {
+          cbs.onMoveFixture(active.fixture, active.x, active.y);
+        }
+      }
+    }
+
+    function handleWindowBlur() {
+      dragRef.current = null;
+      setDrag(null);
+    }
+
+    window.addEventListener('mousemove', handleWindowMouseMove);
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove);
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [isDragging, floor.canvas_width, floor.canvas_height]);
+
   function getSvgPoint(e: ReactMouseEvent<SVGSVGElement | SVGElement>, snap = true): Point2D {
-    const svg = svgRef.current;
-    if (!svg) return { x: 0, y: 0 };
-    const rect = svg.getBoundingClientRect();
-    const rawX = ((e.clientX - rect.left) / rect.width) * floor.canvas_width;
-    const rawY = ((e.clientY - rect.top) / rect.height) * floor.canvas_height;
-    const clampedX = Math.max(0, Math.min(floor.canvas_width, rawX));
-    const clampedY = Math.max(0, Math.min(floor.canvas_height, rawY));
-    return snap
-      ? { x: snapToGrid(clampedX), y: snapToGrid(clampedY) }
-      : { x: Math.round(clampedX), y: Math.round(clampedY) };
+    return clientToSvgPoint(
+      svgRef.current,
+      e.clientX,
+      e.clientY,
+      floor.canvas_width,
+      floor.canvas_height,
+      snap
+    );
+  }
+
+  function finishPolygon(draft: Point2D[]) {
+    const clean = dedupePolygonPoints(draft);
+    if (!isValidPolygon(clean)) {
+      setPolyError('Need at least 3 non-collinear points to form a room.');
+      return;
+    }
+    setPolyError(null);
+    onCreatePolygonRoom(clean);
+    setPolyDraft([]);
   }
 
   function handleCanvasMouseDown(e: ReactMouseEvent<SVGSVGElement>) {
@@ -136,112 +346,39 @@ export function FloorCanvas({
     }
 
     if (toolMode === 'draw_room') {
-      setDrag({ kind: 'draw_rect', start: pt, curr: pt });
+      startDrag({ kind: 'draw_rect', start: pt, curr: pt });
       return;
     }
 
     if (toolMode === 'draw_polygon') {
+      if (e.detail >= 2) return;
       if (polyDraft.length >= 3) {
         const first = polyDraft[0];
         const dist = Math.hypot(pt.x - first.x, pt.y - first.y);
         if (dist <= 18) {
-          onCreatePolygonRoom(polyDraft);
-          setPolyDraft([]);
+          finishPolygon(polyDraft);
           return;
         }
       }
-      setPolyDraft((prev) => [...prev, pt]);
+      setPolyError(null);
+      setPolyDraft((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.x === pt.x && last.y === pt.y) {
+          return prev;
+        }
+        return [...prev, pt];
+      });
     }
   }
 
   function handleCanvasMouseMove(e: ReactMouseEvent<SVGSVGElement>) {
-    const pt = getSvgPoint(e, true);
-    setCursorPt(pt);
-
-    if (!drag) return;
-
-    if (drag.kind === 'draw_rect') {
-      setDrag({ ...drag, curr: pt });
-    } else if (drag.kind === 'move_room') {
-      const dx = pt.x - drag.startMouse.x;
-      const dy = pt.y - drag.startMouse.y;
-      setDrag({ ...drag, currDx: dx, currDy: dy });
-    } else if (drag.kind === 'resize_room') {
-      const dw = pt.x - drag.startMouse.x;
-      const dh = pt.y - drag.startMouse.y;
-      setDrag({
-        ...drag,
-        currW: Math.max(40, snapToGrid(drag.origW + dw)),
-        currH: Math.max(40, snapToGrid(drag.origH + dh)),
-      });
-    } else if (drag.kind === 'drag_vertex') {
-      const nextPts = drag.points.map((p, idx) =>
-        idx === drag.vertexIdx ? pt : p
-      );
-      setDrag({ ...drag, points: nextPts });
-    } else if (drag.kind === 'move_fixture') {
-      const freePt = getSvgPoint(e, false);
-      setDrag({ ...drag, x: freePt.x, y: freePt.y });
-    }
-  }
-
-  function handleCanvasMouseUp() {
-    if (!drag) return;
-
-    if (drag.kind === 'draw_rect') {
-      const x = Math.min(drag.start.x, drag.curr.x);
-      const y = Math.min(drag.start.y, drag.curr.y);
-      const width = Math.abs(drag.curr.x - drag.start.x);
-      const height = Math.abs(drag.curr.y - drag.start.y);
-      if (width >= 40 && height >= 40) {
-        onCreateRectRoom({ x, y, width, height });
-      }
-    } else if (drag.kind === 'move_room') {
-      if (drag.currDx !== 0 || drag.currDy !== 0) {
-        const nextPoints = drag.origPoints
-          ? drag.origPoints.map((p) => ({
-              x: p.x + drag.currDx,
-              y: p.y + drag.currDy,
-            }))
-          : null;
-        onMoveResizeRoom(drag.room, {
-          x: drag.origX + drag.currDx,
-          y: drag.origY + drag.currDy,
-          width: drag.room.width,
-          height: drag.room.height,
-          points: nextPoints,
-        });
-      }
-    } else if (drag.kind === 'resize_room') {
-      if (drag.currW !== drag.room.width || drag.currH !== drag.room.height) {
-        onMoveResizeRoom(drag.room, {
-          x: drag.room.x,
-          y: drag.room.y,
-          width: drag.currW,
-          height: drag.currH,
-          points: null,
-        });
-      }
-    } else if (drag.kind === 'drag_vertex') {
-      const bounds = polygonBounds(drag.points);
-      onMoveResizeRoom(drag.room, {
-        ...bounds,
-        points: drag.points,
-      });
-    } else if (drag.kind === 'move_fixture') {
-      if (drag.x !== drag.fixture.x || drag.y !== drag.fixture.y) {
-        onMoveFixture(drag.fixture, drag.x, drag.y);
-      }
-    }
-
-    setDrag(null);
+    if (dragRef.current || readOnly || toolMode !== 'draw_polygon') return;
+    setCursorPt(getSvgPoint(e, true));
   }
 
   function handleCanvasDoubleClick() {
-    if (toolMode === 'draw_polygon' && polyDraft.length >= 3) {
-      onCreatePolygonRoom(polyDraft);
-      setPolyDraft([]);
-    }
+    if (readOnly || toolMode !== 'draw_polygon' || polyDraft.length === 0) return;
+    finishPolygon(polyDraft);
   }
 
   const selectedFixture =
@@ -256,13 +393,19 @@ export function FloorCanvas({
   return (
     <div className="relative overflow-auto rounded-2xl border border-slate-300 bg-slate-900 shadow-inner dark:border-slate-800">
       {toolMode === 'draw_polygon' && polyDraft.length > 0 && (
-        <div className="sticky top-2 left-2 z-20 mx-2 mt-2 inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-slate-950/90 px-3 py-1.5 text-xs text-amber-300">
+        <div className="sticky top-2 left-2 z-20 mx-2 mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-slate-950/90 px-3 py-1.5 text-xs text-amber-300">
           <span>
             Polygon: {polyDraft.length} points. Click start point or double-click to finish.
           </span>
+          {polyError && (
+            <span className="font-medium text-red-400">{polyError}</span>
+          )}
           <button
             type="button"
-            onClick={() => setPolyDraft([])}
+            onClick={() => {
+              setPolyDraft([]);
+              setPolyError(null);
+            }}
             className="rounded-sm bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
           >
             Cancel
@@ -290,7 +433,6 @@ export function FloorCanvas({
           }`}
           onMouseDown={handleCanvasMouseDown}
           onMouseMove={handleCanvasMouseMove}
-          onMouseUp={handleCanvasMouseUp}
           onDoubleClick={handleCanvasDoubleClick}
         >
           <defs>
@@ -387,12 +529,12 @@ export function FloorCanvas({
                     strokeWidth={isSelected ? 3 : 2}
                     className={readOnly ? 'cursor-pointer' : 'cursor-move'}
                     onMouseDown={(e) => {
-                      if (toolMode !== 'select') return;
+                      if (e.button !== 0 || toolMode !== 'select') return;
                       e.stopPropagation();
                       onSelectFixture(null);
                       onSelectRoom(room);
                       if (!readOnly) {
-                        setDrag({
+                        startDrag({
                           kind: 'move_room',
                           room,
                           startMouse: getSvgPoint(e, true),
@@ -405,6 +547,7 @@ export function FloorCanvas({
                       }
                     }}
                     onDoubleClick={(e) => {
+                      if (toolMode !== 'select') return;
                       e.stopPropagation();
                       onEditRoom(room);
                     }}
@@ -422,12 +565,12 @@ export function FloorCanvas({
                     strokeWidth={isSelected ? 3 : 2}
                     className={readOnly ? 'cursor-pointer' : 'cursor-move'}
                     onMouseDown={(e) => {
-                      if (toolMode !== 'select') return;
+                      if (e.button !== 0 || toolMode !== 'select') return;
                       e.stopPropagation();
                       onSelectFixture(null);
                       onSelectRoom(room);
                       if (!readOnly) {
-                        setDrag({
+                        startDrag({
                           kind: 'move_room',
                           room,
                           startMouse: getSvgPoint(e, true),
@@ -440,6 +583,7 @@ export function FloorCanvas({
                       }
                     }}
                     onDoubleClick={(e) => {
+                      if (toolMode !== 'select') return;
                       e.stopPropagation();
                       onEditRoom(room);
                     }}
@@ -472,8 +616,9 @@ export function FloorCanvas({
                     strokeWidth={2}
                     className="cursor-nwse-resize"
                     onMouseDown={(e) => {
+                      if (e.button !== 0) return;
                       e.stopPropagation();
-                      setDrag({
+                      startDrag({
                         kind: 'resize_room',
                         room,
                         startMouse: getSvgPoint(e, true),
@@ -502,8 +647,9 @@ export function FloorCanvas({
                       strokeWidth={2}
                       className="cursor-grab"
                       onMouseDown={(e) => {
+                        if (e.button !== 0) return;
                         e.stopPropagation();
-                        setDrag({
+                        startDrag({
                           kind: 'drag_vertex',
                           room,
                           vertexIdx: idx,
@@ -604,12 +750,12 @@ export function FloorCanvas({
                 opacity={dimmed ? 0.2 : 1}
                 className={readOnly ? 'cursor-pointer' : 'cursor-grab'}
                 onMouseDown={(e) => {
-                  if (toolMode !== 'select') return;
+                  if (e.button !== 0 || toolMode !== 'select') return;
                   e.stopPropagation();
                   onSelectRoom(null);
                   onSelectFixture(fix);
                   if (!readOnly) {
-                    setDrag({
+                    startDrag({
                       kind: 'move_fixture',
                       fixture: fix,
                       x: fix.x,
@@ -618,6 +764,7 @@ export function FloorCanvas({
                   }
                 }}
                 onDoubleClick={(e) => {
+                  if (toolMode !== 'select') return;
                   e.stopPropagation();
                   onEditFixture(fix);
                 }}
