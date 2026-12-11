@@ -9,9 +9,13 @@
 }
 
 @media print {
+  html,
   body {
     background: #ffffff !important;
     color: #000000 !important;
+  }
+  body:has(> .print-only-container) > :not(.print-only-container) {
+    display: none !important;
   }
   .no-print {
     display: none !important;
@@ -22,13 +26,22 @@
     background: #ffffff !important;
     padding: 0 !important;
     overflow: visible !important;
+    backdrop-filter: none !important;
   }
   .print-sheet {
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
     max-width: 100% !important;
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
+  }
+  .print-sheet thead {
+    display: table-header-group;
+  }
+  .print-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
