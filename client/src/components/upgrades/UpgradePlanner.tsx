@@ -79,6 +79,10 @@ function checklistsEqual(a: NecChecklist, b: NecChecklist): boolean {
   );
 }
 
+function sameTargetSet(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
+
 export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   const [upgrades, setUpgrades] = useState<UpgradeSummary[]>([]);
   const [activePanels, setActivePanels] = useState<PanelSummary[]>([]);
@@ -88,8 +92,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   const [error, setError] = useState<string | null>(null);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showBom, setShowBom] = useState(false);
-  const [showCutoverSheet, setShowCutoverSheet] = useState(false);
+  const [activePrintModal, setActivePrintModal] = useState<'bom' | 'cutover' | null>(null);
   const [cutoverModalMode, setCutoverModalMode] = useState<
     'cutover' | 'revert' | null
   >(null);
@@ -110,11 +113,33 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
 
   const detailRef = useRef<UpgradeDetail | null>(null);
   detailRef.current = detail;
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
   const checklistRef = useRef<NecChecklist>(checklist);
   const notesRef = useRef<string>(electricianNotes);
   const pendingMetaPromiseRef = useRef<Promise<boolean> | null>(null);
   const metaSaveSeqRef = useRef(0);
+  const refreshSeqRef = useRef(0);
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
   const rowFlushersRef = useRef(new Map<string, () => Promise<boolean>>());
+
+  const enqueueUpgradeMutation = useCallback(
+    <T,>(task: () => Promise<T>): Promise<T> => {
+      const next = mutationQueueRef.current.then(task, task);
+      mutationQueueRef.current = next.then(
+        () => undefined,
+        () => undefined
+      );
+      return next;
+    },
+    []
+  );
+
+  const handleRowUpdated = useCallback((updated: UpgradeDetail) => {
+    if (updated.id !== selectedIdRef.current) return;
+    detailRef.current = updated;
+    setDetail(updated);
+  }, []);
 
   const registerRowFlusher = useCallback(
     (sourceBreakerId: string, flusher: (() => Promise<boolean>) | null) => {
@@ -128,12 +153,19 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   );
 
   const refreshAll = useCallback(async (preferId?: string | null) => {
+    const seq = ++refreshSeqRef.current;
+    if (preferId && preferId !== selectedIdRef.current) {
+      pendingMetaPromiseRef.current = null;
+    }
     try {
       setError(null);
+      await mutationQueueRef.current;
       const [uList, pList] = await Promise.all([
         listUpgrades(),
         listPanels('active'),
       ]);
+      if (seq !== refreshSeqRef.current) return;
+
       setUpgrades(uList);
       setActivePanels(pList);
 
@@ -141,10 +173,15 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
         preferId && uList.some((u) => u.id === preferId)
           ? preferId
           : uList[0]?.id ?? null;
+      if (targetId !== selectedIdRef.current) {
+        pendingMetaPromiseRef.current = null;
+      }
+      selectedIdRef.current = targetId;
       setSelectedId(targetId);
 
       if (targetId) {
         const d = await getUpgrade(targetId);
+        if (seq !== refreshSeqRef.current) return;
         detailRef.current = d;
         setDetail(d);
         const parsedChecklist = parseChecklist(d.checklist_json);
@@ -163,11 +200,15 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
         setMetaSaveStatus('idle');
       }
     } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : 'Failed to load upgrade plans.'
-      );
+      if (seq === refreshSeqRef.current) {
+        setError(
+          err instanceof ApiError ? err.message : 'Failed to load upgrade plans.'
+        );
+      }
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -180,29 +221,34 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
       const current = detailRef.current;
       if (!current) return Promise.resolve(true);
 
+      const targetId = current.id;
       const seq = ++metaSaveSeqRef.current;
       setSavingMeta(true);
       setMetaSaveStatus('saving');
       setError(null);
 
-      const run = (async () => {
+      const run = enqueueUpgradeMutation(async () => {
         try {
-          const updated = await updateUpgrade(current.id, {
-            name: current.name,
-            status: current.status === 'ready' ? 'ready' : 'draft',
-            target_date: current.target_date,
+          const latest =
+            detailRef.current?.id === targetId ? detailRef.current : current;
+          const updated = await updateUpgrade(targetId, {
+            name: latest.name,
+            status: latest.status === 'ready' ? 'ready' : 'draft',
+            target_date: latest.target_date,
             electrician_notes: nextNotes,
             checklist_json: JSON.stringify(nextChecklist),
           });
-          if (seq === metaSaveSeqRef.current) {
+          if (updated.id === selectedIdRef.current) {
             detailRef.current = updated;
             setDetail(updated);
-            setMetaSaveStatus('saved');
+            if (seq === metaSaveSeqRef.current) {
+              setMetaSaveStatus('saved');
+            }
           }
           return true;
         } catch (err) {
-          setError(err instanceof ApiError ? err.message : 'Failed to save checklist.');
-          if (seq === metaSaveSeqRef.current) {
+          if (seq === metaSaveSeqRef.current && targetId === selectedIdRef.current) {
+            setError(err instanceof ApiError ? err.message : 'Failed to save checklist.');
             setMetaSaveStatus('idle');
           }
           return false;
@@ -211,17 +257,19 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
             setSavingMeta(false);
           }
         }
-      })();
+      });
 
-      pendingMetaPromiseRef.current = run.finally(() => {
-        if (pendingMetaPromiseRef.current === run) {
+      let tracked: Promise<boolean>;
+      tracked = run.finally(() => {
+        if (pendingMetaPromiseRef.current === tracked) {
           pendingMetaPromiseRef.current = null;
         }
       });
+      pendingMetaPromiseRef.current = tracked;
 
-      return pendingMetaPromiseRef.current;
+      return tracked;
     },
-    []
+    [enqueueUpgradeMutation]
   );
 
   const flushPendingChanges = useCallback(async (): Promise<boolean> => {
@@ -243,16 +291,19 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
       }
     }
 
-    const rowResults = await Promise.all(
-      Array.from(rowFlushersRef.current.values()).map((fn) => fn())
-    );
-    return rowResults.every(Boolean);
+    for (const fn of rowFlushersRef.current.values()) {
+      const ok = await fn();
+      if (!ok) return false;
+    }
+    return true;
   }, [persistMeta]);
 
   async function selectUpgrade(id: string) {
-    if (id !== selectedId) {
-      await flushPendingChanges();
-    }
+    if (id === selectedId) return;
+    const ok = await flushPendingChanges();
+    if (!ok) return;
+    pendingMetaPromiseRef.current = null;
+    selectedIdRef.current = id;
     setSelectedId(id);
     await refreshAll(id);
   }
@@ -266,7 +317,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     try {
       const ok = await flushPendingChanges();
       if (ok) {
-        setShowCutoverSheet(true);
+        setActivePrintModal('cutover');
       }
     } finally {
       setFlushingBeforeOpen(false);
@@ -316,12 +367,18 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     fixtureId: string,
     targetBreakerId: string | null
   ) {
-    if (!detail) return;
+    const targetId = detailRef.current?.id;
+    if (!targetId) return;
     try {
-      const updated = await upsertFixtureOverrides(detail.id, [
-        { fixture_id: fixtureId, target_breaker_id: targetBreakerId },
-      ]);
-      setDetail(updated);
+      await enqueueUpgradeMutation(async () => {
+        const updated = await upsertFixtureOverrides(targetId, [
+          { fixture_id: fixtureId, target_breaker_id: targetBreakerId },
+        ]);
+        if (updated.id === selectedIdRef.current) {
+          detailRef.current = updated;
+          setDetail(updated);
+        }
+      });
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : 'Failed to update fixture assignment.'
@@ -408,8 +465,9 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowBom(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              disabled={flushingBeforeOpen}
+              onClick={() => setActivePrintModal('bom')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
             >
               <PackageCheck className="h-3.5 w-3.5" />
               Shopping List (BOM)
@@ -538,12 +596,13 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                     .filter((b) => b.device_role !== 'blank')
                     .map((src) => (
                       <SourceBreakerMappingRow
-                        key={src.id}
+                        key={`${detail.id}:${src.id}`}
                         upgrade={detail}
                         sourceBreaker={src}
                         locked={Boolean(isLocked)}
+                        enqueueMutation={enqueueUpgradeMutation}
                         registerFlusher={registerRowFlusher}
-                        onUpdated={(updated) => setDetail(updated)}
+                        onUpdated={handleRowUpdated}
                         onError={setError}
                       />
                     ))}
@@ -802,6 +861,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
               />
 
               <AccessoriesDrawer
+                key={detail.target_panel.id}
                 panel={detail.target_panel}
                 readOnly={Boolean(isLocked)}
                 onChanged={() => refreshAll(detail.id)}
@@ -842,18 +902,18 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
         />
       )}
 
-      {showBom && detail && (
+      {activePrintModal === 'bom' && detail && (
         <ShoppingListModal
           upgradeName={detail.name}
           bom={detail.bom}
-          onClose={() => setShowBom(false)}
+          onClose={() => setActivePrintModal(null)}
         />
       )}
 
-      {showCutoverSheet && detail && (
+      {activePrintModal === 'cutover' && detail && (
         <CutoverSheetPrint
           upgrade={detail}
-          onClose={() => setShowCutoverSheet(false)}
+          onClose={() => setActivePrintModal(null)}
         />
       )}
 
@@ -877,6 +937,7 @@ function SourceBreakerMappingRow({
   upgrade,
   sourceBreaker,
   locked,
+  enqueueMutation,
   registerFlusher,
   onUpdated,
   onError,
@@ -884,9 +945,10 @@ function SourceBreakerMappingRow({
   upgrade: UpgradeDetail;
   sourceBreaker: Breaker;
   locked: boolean;
+  enqueueMutation: <T>(task: () => Promise<T>) => Promise<T>;
   registerFlusher?: (sourceBreakerId: string, flusher: (() => Promise<boolean>) | null) => void;
   onUpdated: (detail: UpgradeDetail) => void;
-  onError: (msg: string) => void;
+  onError: (msg: string | null) => void;
 }) {
   const existing = useMemo(
     () => upgrade.mappings.filter((m) => m.source_breaker_id === sourceBreaker.id),
@@ -937,21 +999,22 @@ function SourceBreakerMappingRow({
   };
 
   useEffect(() => {
-    actionRef.current = persistedAction;
-    targetIdsRef.current = persistedTargets;
-    cutoverNotesRef.current = persistedNotes;
-    setAction(persistedAction);
-    setTargetIds(persistedTargets);
-    setCutoverNotes(persistedNotes);
-  }, [upgrade.id, sourceBreaker.id, existingKey, persistedAction, persistedTargets, persistedNotes]);
+    const p = persistedRef.current;
+    actionRef.current = p.action;
+    targetIdsRef.current = p.targets;
+    cutoverNotesRef.current = p.notes;
+    setAction(p.action);
+    setTargetIds(p.targets);
+    setCutoverNotes(p.notes);
+  }, [upgrade.id, sourceBreaker.id, existingKey]);
 
   const isMapped = existing.length > 0;
-  const hasSameTargets =
-    targetIds.length === persistedTargets.length &&
-    targetIds.every((id, idx) => id === persistedTargets[idx]);
+  const hasSameTargets = sameTargetSet(targetIds, persistedTargets);
   const isRowDirty = isMapped
     ? action !== persistedAction || !hasSameTargets || cutoverNotes !== persistedNotes
     : action === 'retire' || targetIds.length > 0 || cutoverNotes.length > 0;
+  const hasIncompleteMappedRow =
+    !locked && isMapped && action !== 'retire' && targetIds.length === 0;
 
   const targetChoices = upgrade.target_panel.breakers.filter(
     (b) => b.device_role !== 'blank'
@@ -963,29 +1026,45 @@ function SourceBreakerMappingRow({
         return Promise.resolve(false);
       }
 
+      onError(null);
       setSaving(true);
-      const run = (async () => {
+      const targetUpgradeId = upgrade.id;
+
+      const run = enqueueMutation(async () => {
         try {
-          if (nextAction === 'retire') {
-            const updated = await upsertUpgradeMappings(upgrade.id, [
-              {
-                source_breaker_id: sourceBreaker.id,
-                target_breaker_id: null,
-                action: 'retire',
-                cutover_notes: notes,
-              },
-            ]);
-            onUpdated(updated);
-          } else {
-            const rows = nextTargets.map((tid) => ({
-              source_breaker_id: sourceBreaker.id,
-              target_breaker_id: tid,
-              action: nextAction,
-              cutover_notes: notes,
-            }));
-            const updated = await upsertUpgradeMappings(upgrade.id, rows);
-            onUpdated(updated);
-          }
+          const updated =
+            nextAction === 'retire'
+              ? await upsertUpgradeMappings(targetUpgradeId, [
+                  {
+                    source_breaker_id: sourceBreaker.id,
+                    target_breaker_id: null,
+                    action: 'retire',
+                    cutover_notes: notes,
+                  },
+                ])
+              : await upsertUpgradeMappings(
+                  targetUpgradeId,
+                  nextTargets.map((tid) => ({
+                    source_breaker_id: sourceBreaker.id,
+                    target_breaker_id: tid,
+                    action: nextAction,
+                    cutover_notes: notes,
+                  }))
+                );
+
+          const nextExisting = updated.mappings.filter(
+            (m) => m.source_breaker_id === sourceBreaker.id
+          );
+          persistedRef.current = {
+            isMapped: nextExisting.length > 0,
+            action: nextExisting[0]?.action ?? 'move',
+            targets: nextExisting
+              .map((m) => m.target_breaker_id)
+              .filter((id): id is string => Boolean(id)),
+            notes: nextExisting[0]?.cutover_notes ?? '',
+            locked: persistedRef.current.locked,
+          };
+          onUpdated(updated);
           return true;
         } catch (err) {
           onError(err instanceof ApiError ? err.message : 'Failed to save mapping.');
@@ -993,17 +1072,19 @@ function SourceBreakerMappingRow({
         } finally {
           setSaving(false);
         }
-      })();
+      });
 
-      inFlightSaveRef.current = run.finally(() => {
-        if (inFlightSaveRef.current === run) {
+      let tracked: Promise<boolean>;
+      tracked = run.finally(() => {
+        if (inFlightSaveRef.current === tracked) {
           inFlightSaveRef.current = null;
         }
       });
+      inFlightSaveRef.current = tracked;
 
-      return inFlightSaveRef.current;
+      return tracked;
     },
-    [upgrade.id, sourceBreaker.id, onUpdated, onError]
+    [upgrade.id, sourceBreaker.id, enqueueMutation, onUpdated, onError]
   );
 
   useEffect(() => {
@@ -1019,14 +1100,18 @@ function SourceBreakerMappingRow({
       const curAction = actionRef.current;
       const curTargets = targetIdsRef.current;
       const curNotes = cutoverNotesRef.current;
-      const sameTargets =
-        curTargets.length === p.targets.length &&
-        curTargets.every((id, idx) => id === p.targets[idx]);
+      const sameTargets = sameTargetSet(curTargets, p.targets);
       const dirty = p.isMapped
         ? curAction !== p.action || !sameTargets || curNotes !== p.notes
         : curAction === 'retire' || curTargets.length > 0;
       if (!dirty) return true;
       if (curAction !== 'retire' && curTargets.length === 0) {
+        if (p.isMapped) {
+          onError(
+            `Circuit #${formatSlotSummary(sourceBreaker.slots)} (${sourceBreaker.label || 'Unnamed Circuit'}) has no target breaker selected. Pick a target breaker or click Unmap before continuing.`
+          );
+          return false;
+        }
         return true;
       }
       return saveMapping(curAction, curTargets, curNotes);
@@ -1034,18 +1119,45 @@ function SourceBreakerMappingRow({
 
     registerFlusher(sourceBreaker.id, flushRow);
     return () => registerFlusher(sourceBreaker.id, null);
-  }, [registerFlusher, sourceBreaker.id, saveMapping]);
+  }, [registerFlusher, sourceBreaker.id, sourceBreaker.label, sourceBreaker.slots, saveMapping, onError]);
 
-  async function clearMapping() {
+  function clearMapping(): Promise<boolean> {
+    onError(null);
     setSaving(true);
-    try {
-      const updated = await deleteSourceMapping(upgrade.id, sourceBreaker.id);
-      onUpdated(updated);
-    } catch (err) {
-      onError(err instanceof ApiError ? err.message : 'Failed to clear mapping.');
-    } finally {
-      setSaving(false);
-    }
+    const targetUpgradeId = upgrade.id;
+
+    const run = enqueueMutation(async () => {
+      try {
+        const updated = await deleteSourceMapping(targetUpgradeId, sourceBreaker.id);
+        persistedRef.current = {
+          isMapped: false,
+          action: 'move',
+          targets: [],
+          notes: '',
+          locked: persistedRef.current.locked,
+        };
+        actionRef.current = 'move';
+        targetIdsRef.current = [];
+        cutoverNotesRef.current = '';
+        onUpdated(updated);
+        return true;
+      } catch (err) {
+        onError(err instanceof ApiError ? err.message : 'Failed to clear mapping.');
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    });
+
+    let tracked: Promise<boolean>;
+    tracked = run.finally(() => {
+      if (inFlightSaveRef.current === tracked) {
+        inFlightSaveRef.current = null;
+      }
+    });
+    inFlightSaveRef.current = tracked;
+
+    return tracked;
   }
 
   return (
@@ -1170,7 +1282,9 @@ function SourceBreakerMappingRow({
                         checked={checked}
                         onChange={(e) => {
                           const next = e.target.checked
-                            ? [...targetIdsRef.current, tb.id]
+                            ? targetIdsRef.current.includes(tb.id)
+                              ? targetIdsRef.current
+                              : [...targetIdsRef.current, tb.id]
                             : targetIdsRef.current.filter((id) => id !== tb.id);
                           targetIdsRef.current = next;
                           setTargetIds(next);
@@ -1223,13 +1337,19 @@ function SourceBreakerMappingRow({
               <button
                 type="button"
                 disabled={saving}
-                onClick={clearMapping}
+                onClick={() => void clearMapping()}
                 className="rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] text-slate-400 hover:text-red-400 dark:border-slate-700"
               >
                 Unmap
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {hasIncompleteMappedRow && (
+        <div className="text-[11px] text-amber-600 dark:text-amber-400">
+          Select a target breaker or click Unmap to save.
         </div>
       )}
 

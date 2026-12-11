@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { CheckCircle2, HelpCircle, Plus, ShieldAlert, Trash2, Wrench } from 'lucide-react';
 import { createAccessory, deleteAccessory, updateAccessory } from '../../api/panels';
 import { ApiError } from '../../api/client';
@@ -38,6 +38,20 @@ export function AccessoriesDrawer({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    setShowForm(false);
+    setEditing(null);
+    setError(null);
+  }, [panel.id]);
+
+  useEffect(() => {
+    if (readOnly) {
+      setShowForm(false);
+      setEditing(null);
+      setError(null);
+    }
+  }, [readOnly]);
+
   function openNew() {
     setEditing(null);
     setAccessoryType('surge_protector');
@@ -70,6 +84,7 @@ export function AccessoriesDrawer({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (readOnly) return;
     setError(null);
     setSaving(true);
 
@@ -101,6 +116,7 @@ export function AccessoriesDrawer({
   }
 
   async function handleDelete(id: string) {
+    if (readOnly) return;
     setSaving(true);
     try {
       await deleteAccessory(id);

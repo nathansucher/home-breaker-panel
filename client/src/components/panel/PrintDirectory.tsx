@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
-import { Breaker, PanelDetail } from '../../types/panel';
+import { ACCESSORY_TYPE_LABELS, Breaker, PanelDetail } from '../../types/panel';
 import { formatSlotSummary, getPanelRows } from '../../utils/panelGeometry';
 
 interface PrintDirectoryProps {
@@ -149,6 +149,17 @@ export function PrintDirectory({ panel, onClose }: PrintDirectoryProps) {
         ? 'Meter-Main'
         : 'Subpanel (Isolated N/G)';
 
+  const rowGroups: number[][] = [];
+  rows.forEach((_, idx) => {
+    const continuesFromPrev =
+      idx > 0 && (coveredLeft.has(idx) || coveredRight.has(idx));
+    if (continuesFromPrev && rowGroups.length > 0) {
+      rowGroups[rowGroups.length - 1].push(idx);
+    } else {
+      rowGroups.push([idx]);
+    }
+  });
+
   return createPortal(
     <div className="print-only-container fixed inset-0 z-50 overflow-y-auto bg-black/80 p-4 sm:p-8 backdrop-blur-xs">
       <div className="mx-auto max-w-4xl space-y-4">
@@ -228,86 +239,95 @@ export function PrintDirectory({ panel, onClose }: PrintDirectoryProps) {
                 )}
               </tr>
             </thead>
-            <tbody>
-              {rows.map((r, idx) => {
-                const isSplitDivider = hasSplitDividerBefore(idx);
-                const horizontalBreaker = horizontalBreakers.get(idx);
-                const leftSpan = leftSpans.get(idx) ?? 1;
-                const rightSpan = rightSpans.get(idx) ?? 1;
+            {rowGroups.map((group, gIdx) => (
+              <tbody
+                key={gIdx}
+                className={group.length <= 8 ? 'print-row-group' : undefined}
+              >
+                {group.map((idx) => {
+                  const r = rows[idx];
+                  const isSplitDivider = hasSplitDividerBefore(idx);
+                  const horizontalBreaker = horizontalBreakers.get(idx);
+                  const leftSpan = leftSpans.get(idx) ?? 1;
+                  const rightSpan = rightSpans.get(idx) ?? 1;
 
-                return (
-                  <Fragment key={r.rowIndex}>
-                    {isSplitDivider && (
-                      <tr className="break-inside-avoid bg-slate-300 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
-                        <td
-                          colSpan={isSingleCol ? 2 : 4}
-                          className="border border-black px-2 py-1 text-center text-[10px] font-bold uppercase tracking-wider"
-                        >
-                          Lower Bus Section (Fed by Lower-Bus Main)
-                        </td>
-                      </tr>
-                    )}
-                    <tr className="break-inside-avoid align-top">
-                      <td className="border border-black px-2 py-1.5 text-center font-mono text-xs font-bold">
-                        {r.leftSlot ?? ''}
-                      </td>
-
-                      {horizontalBreaker ? (
-                        <>
-                          <td colSpan={2} className="border border-black px-2 py-1.5 align-middle">
-                            {renderBreakerEntry(horizontalBreaker)}
+                  return (
+                    <Fragment key={r.rowIndex}>
+                      {isSplitDivider && (
+                        <tr className="break-inside-avoid bg-slate-300 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
+                          <td
+                            colSpan={isSingleCol ? 2 : 4}
+                            className="border border-black px-2 py-1 text-center text-[10px] font-bold uppercase tracking-wider"
+                          >
+                            Lower Bus Section (Fed by Lower-Bus Main)
                           </td>
-                          <td className="border border-black px-2 py-1.5 text-center font-mono text-xs font-bold">
-                            {r.rightSlot ?? ''}
-                          </td>
-                        </>
-                      ) : (
-                        <>
-                          {!coveredLeft.has(idx) && (
-                            <td
-                              rowSpan={leftSpan > 1 ? leftSpan : undefined}
-                              className={`border border-black px-2 py-1.5 ${
-                                leftSpan > 1 ? 'align-middle' : 'align-top'
-                              }`}
-                            >
-                              {renderSlotCell(r.leftSlot)}
-                            </td>
-                          )}
-                          {!isSingleCol && (
-                            <>
-                              {!coveredRight.has(idx) && (
-                                <td
-                                  rowSpan={rightSpan > 1 ? rightSpan : undefined}
-                                  className={`border border-black px-2 py-1.5 ${
-                                    rightSpan > 1 ? 'align-middle' : 'align-top'
-                                  }`}
-                                >
-                                  {renderSlotCell(r.rightSlot)}
-                                </td>
-                              )}
-                              <td className="border border-black px-2 py-1.5 text-center font-mono text-xs font-bold">
-                                {r.rightSlot ?? ''}
-                              </td>
-                            </>
-                          )}
-                        </>
+                        </tr>
                       )}
-                    </tr>
-                  </Fragment>
-                );
-              })}
-            </tbody>
+                      <tr className="break-inside-avoid align-top">
+                        <td className="border border-black px-2 py-1.5 text-center font-mono text-xs font-bold">
+                          {r.leftSlot ?? ''}
+                        </td>
+
+                        {horizontalBreaker ? (
+                          <>
+                            <td colSpan={2} className="border border-black px-2 py-1.5 align-middle">
+                              {renderBreakerEntry(horizontalBreaker)}
+                            </td>
+                            <td className="border border-black px-2 py-1.5 text-center font-mono text-xs font-bold">
+                              {r.rightSlot ?? ''}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            {!coveredLeft.has(idx) && (
+                              <td
+                                rowSpan={leftSpan > 1 ? leftSpan : undefined}
+                                className={`border border-black px-2 py-1.5 ${
+                                  leftSpan > 1 ? 'align-middle' : 'align-top'
+                                }`}
+                              >
+                                {renderSlotCell(r.leftSlot)}
+                              </td>
+                            )}
+                            {!isSingleCol && (
+                              <>
+                                {!coveredRight.has(idx) && (
+                                  <td
+                                    rowSpan={rightSpan > 1 ? rightSpan : undefined}
+                                    className={`border border-black px-2 py-1.5 ${
+                                      rightSpan > 1 ? 'align-middle' : 'align-top'
+                                    }`}
+                                  >
+                                    {renderSlotCell(r.rightSlot)}
+                                  </td>
+                                )}
+                                <td className="border border-black px-2 py-1.5 text-center font-mono text-xs font-bold">
+                                  {r.rightSlot ?? ''}
+                                </td>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </tr>
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            ))}
           </table>
 
           {panel.accessories.length > 0 && (
             <div className="mt-4 border-t border-slate-400 pt-2">
-              <div className="text-xs font-bold uppercase mb-1">
+              <div className="break-after-avoid text-xs font-bold uppercase mb-1">
                 Panel Accessories &amp; External Equipment
               </div>
               <ul className="space-y-0.5 text-[11px]">
                 {panel.accessories.map((a) => (
-                  <li key={a.id}>
-                    <strong>{a.name}</strong> ({a.accessory_type.replace('_', ' ')})
+                  <li key={a.id} className="break-inside-avoid">
+                    <strong>{a.name}</strong> (
+                    {ACCESSORY_TYPE_LABELS[a.accessory_type] ??
+                      a.accessory_type.replace('_', ' ')}
+                    )
                     {a.breaker_label ? ` — Fed by ${a.breaker_label}` : ''}
                     {a.health_status !== 'unknown' ? ` · Status: ${a.health_status.toUpperCase()}` : ''}
                   </li>

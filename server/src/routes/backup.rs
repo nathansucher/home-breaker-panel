@@ -1008,6 +1008,24 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
                     u.id
                 )));
             }
+            if let Some(ref prev_status) = snap.upgrade_prev_status
+                && !matches!(prev_status.as_str(), "draft" | "ready")
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Upgrade '{}' snapshot contains invalid upgrade_prev_status",
+                    u.id
+                )));
+            }
+            if snap
+                .cancelled_sibling_upgrade_ids
+                .iter()
+                .any(|(_, s)| !matches!(s.as_str(), "draft" | "ready"))
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Upgrade '{}' snapshot contains invalid sibling upgrade status",
+                    u.id
+                )));
+            }
         }
     }
 
