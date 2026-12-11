@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
   Cpu,
   Layers,
   Printer,
   Route,
   X,
 } from 'lucide-react';
-import { getFloor, listFloors } from '../../api/floors';
+import { getFloor, listFloors, updateFixture } from '../../api/floors';
 import { getPanel, listPanels } from '../../api/panels';
 import { ApiError } from '../../api/client';
 import { Fixture, FloorDetail, Room } from '../../types/floor';
@@ -45,6 +46,9 @@ export function SplitTraceView({
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
 
   const [mobilePane, setMobilePane] = useState<'panel' | 'floor'>('panel');
+  const [assignMode, setAssignMode] = useState(false);
+  const [savingFixtureId, setSavingFixtureId] = useState<string | null>(null);
+  const [assignError, setAssignError] = useState<string | null>(null);
   const [showPrint, setShowPrint] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -198,11 +202,52 @@ export function SplitTraceView({
     }
   }
 
+  async function reassignFixture(fixture: Fixture, nextBreakerId: string | null) {
+    setSavingFixtureId(fixture.id);
+    setAssignError(null);
+    try {
+      const updated = await updateFixture(fixture.id, {
+        room_id: fixture.room_id,
+        breaker_id: nextBreakerId,
+        protected_by_fixture_id: fixture.protected_by_fixture_id,
+        linked_panel_id: fixture.linked_panel_id,
+        name: fixture.name,
+        fixture_type: fixture.fixture_type,
+        x: fixture.x,
+        y: fixture.y,
+        notes: fixture.notes,
+      });
+      setFloors((prev) =>
+        prev.map((f) =>
+          f.id === updated.floor_id
+            ? {
+                ...f,
+                fixtures: f.fixtures.map((fx) => (fx.id === updated.id ? updated : fx)),
+              }
+            : f
+        )
+      );
+      void loadAll();
+    } catch (err) {
+      setAssignError(
+        err instanceof ApiError ? err.message : 'Failed to reassign fixture circuit.'
+      );
+    } finally {
+      setSavingFixtureId(null);
+    }
+  }
+
   function handleSelectFixture(fixture: Fixture | null) {
     setSelectedRoomId(null);
     setSelectedFixtureId(fixture?.id ?? null);
     if (!fixture) {
-      setSelectedBreakerId(null);
+      if (!assignMode) setSelectedBreakerId(null);
+      return;
+    }
+    if (assignMode && selectedBreakerId) {
+      if (fixture.breaker_id !== selectedBreakerId) {
+        void reassignFixture(fixture, selectedBreakerId);
+      }
       return;
     }
     if (fixture.linked_panel_id) {
@@ -314,6 +359,19 @@ export function SplitTraceView({
             </span>
           )}
 
+          {selectedBreakerId && assignMode && allBreakersMap.has(selectedBreakerId) && (
+            <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+              Click fixtures to assign → #{formatSlotSummary(allBreakersMap.get(selectedBreakerId)!.breaker.slots)}{' '}
+              ({allBreakersMap.get(selectedBreakerId)!.breaker.label || 'Unnamed'})
+            </span>
+          )}
+
+          {!selectedBreakerId && assignMode && (
+            <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              Select a breaker on the left, then click fixtures to assign
+            </span>
+          )}
+
           {(selectedBreakerId || selectedFixtureId || selectedRoomId) && (
             <button
               type="button"
@@ -326,6 +384,19 @@ export function SplitTraceView({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAssignMode((v) => !v)}
+            title="When enabled, select a breaker on the left and click fixtures on the floor plan to assign them to that circuit"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              assignMode
+                ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                : 'border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            <span>Reassign Mode</span>
+          </button>
           {/* Mobile basement toggle */}
           <div className="flex lg:hidden rounded-lg border border-slate-300 p-0.5 dark:border-slate-700">
             <button
@@ -457,20 +528,68 @@ export function SplitTraceView({
             />
           )}
 
+          {assignError && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500 dark:text-red-300">
+              {assignError}
+            </div>
+          )}
+
           {selectedFixture && (
-            <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
-              <strong>{selectedFixture.name}</strong>
-              {selectedFixture.breaker_id && allBreakersMap.has(selectedFixture.breaker_id) ? (
-                <span className="ml-2 text-slate-500 dark:text-slate-300">
-                  → {allBreakersMap.get(selectedFixture.breaker_id)!.panel.name} · Breaker #
-                  {formatSlotSummary(
-                    allBreakersMap.get(selectedFixture.breaker_id)!.breaker.slots
-                  )}{' '}
-                  ({allBreakersMap.get(selectedFixture.breaker_id)!.breaker.label})
-                </span>
-              ) : (
-                <span className="ml-2 text-amber-500">Unassigned fixture</span>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <div>
+                <strong>{selectedFixture.name}</strong>
+                {selectedFixture.breaker_id && allBreakersMap.has(selectedFixture.breaker_id) ? (
+                  <span className="ml-2 text-slate-500 dark:text-slate-300">
+                    → {allBreakersMap.get(selectedFixture.breaker_id)!.panel.name} · Breaker #
+                    {formatSlotSummary(
+                      allBreakersMap.get(selectedFixture.breaker_id)!.breaker.slots
+                    )}{' '}
+                    ({allBreakersMap.get(selectedFixture.breaker_id)!.breaker.label})
+                  </span>
+                ) : (
+                  <span className="ml-2 text-amber-500">Unassigned fixture</span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="trace-reassign-breaker"
+                  className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                >
+                  Circuit:
+                </label>
+                <select
+                  id="trace-reassign-breaker"
+                  disabled={savingFixtureId === selectedFixture.id}
+                  value={selectedFixture.breaker_id ?? ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value || null;
+                    void reassignFixture(selectedFixture, nextId);
+                    if (nextId) {
+                      const owner = allBreakersMap.get(nextId);
+                      if (owner) setActivePanelId(owner.panel.id);
+                      setSelectedBreakerId(nextId);
+                    } else {
+                      setSelectedBreakerId(null);
+                    }
+                  }}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">— Unassigned —</option>
+                  {panels.map((p) => (
+                    <optgroup key={p.id} label={p.name}>
+                      {p.breakers
+                        .filter((b) => b.device_role !== 'blank')
+                        .map((b) => (
+                          <option key={b.id} value={b.id}>
+                            #{formatSlotSummary(b.slots)} · {b.label || 'Unnamed'} (
+                            {b.amperage ? `${b.amperage}A` : '—'})
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
             </div>
           )}
         </div>
