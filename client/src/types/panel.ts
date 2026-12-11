@@ -143,12 +143,14 @@ export function getCircuitLoadStatus(
   if (!breakerAmps || breakerAmps <= 0) {
     return { pct: null, level: 'ok' };
   }
-  const pct = Math.round((load / breakerAmps) * 100);
+  let pct = Math.round((load / breakerAmps) * 100);
   const limit80 = Math.round(breakerAmps * 0.8 * 100) / 100;
   if (load > breakerAmps) {
+    if (pct <= 100) pct = 101;
     return { pct, level: 'overload' };
   }
   if (load > limit80) {
+    if (pct <= 80) pct = 81;
     return { pct, level: 'high' };
   }
   return { pct, level: 'ok' };

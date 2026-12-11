@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::accessory_catalog::round_amps;
+use crate::domain::accessory_catalog::{format_amps_trim, round_amps};
 use crate::error::AppError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -68,6 +68,8 @@ pub struct BreakerPlacementInput {
     pub label: String,
     pub slots: Vec<SlotClaim>,
     pub estimated_load_amps: f64,
+    pub has_120v_outlet_fixtures: bool,
+    pub has_240v_outlet_fixtures: bool,
 }
 
 pub const VALID_PANEL_STATUSES: &[&str] = &["active", "planned", "archived"];
@@ -690,26 +692,57 @@ pub fn compute_panel_warnings(
             let load = round_amps(b.estimated_load_amps);
             let limit = amp as f64;
             let limit_80 = round_amps(limit * 0.8);
-            let pct = ((load / limit) * 100.0).round();
+            let load_str = format_amps_trim(load);
+            let limit_80_str = format_amps_trim(limit_80);
+            let mut pct = ((load / limit) * 100.0).round() as i64;
             if load > limit {
+                if pct <= 100 {
+                    pct = 101;
+                }
                 warnings.push(ElectricalWarning {
                     severity: "warning".to_string(),
                     code: "circuit_overload".to_string(),
                     breaker_id: b.id.clone(),
                     message: format!(
-                        "{label}: Estimated outlet load ({load:.1}A) exceeds {amp}A breaker rating ({pct:.0}%)."
+                        "{label}: Estimated outlet load ({load_str}A) exceeds {amp}A breaker rating ({pct}%)."
                     ),
                 });
             } else if load > limit_80 {
+                if pct <= 80 {
+                    pct = 81;
+                }
                 warnings.push(ElectricalWarning {
                     severity: "warning".to_string(),
                     code: "circuit_high_load".to_string(),
                     breaker_id: b.id.clone(),
                     message: format!(
-                        "{label}: Estimated outlet load ({load:.1}A) exceeds 80% continuous load guideline ({limit_80:.1}A) for a {amp}A breaker ({pct:.0}%)."
+                        "{label}: Estimated outlet load ({load_str}A) exceeds 80% continuous load guideline ({limit_80_str}A) for a {amp}A breaker ({pct}%)."
                     ),
                 });
             }
+        }
+
+        if b.has_240v_outlet_fixtures
+            && (b.poles == 1 || b.circuit_voltage.as_deref() == Some("120V"))
+        {
+            warnings.push(ElectricalWarning {
+                severity: "warning".to_string(),
+                code: "fixture_voltage_mismatch".to_string(),
+                breaker_id: b.id.clone(),
+                message: format!(
+                    "{label}: A 240V receptacle is linked to a 1-pole or 120V breaker; verify circuit voltage and poles."
+                ),
+            });
+        }
+        if b.has_120v_outlet_fixtures && b.circuit_voltage.as_deref() == Some("240V") {
+            warnings.push(ElectricalWarning {
+                severity: "warning".to_string(),
+                code: "fixture_voltage_mismatch".to_string(),
+                breaker_id: b.id.clone(),
+                message: format!(
+                    "{label}: A 120V outlet is linked to a 240V-only breaker (without neutral); verify circuit wiring."
+                ),
+            });
         }
 
         if b.device_role == "spare" {
@@ -911,6 +944,8 @@ mod tests {
             label: format!("Breaker {id}"),
             slots,
             estimated_load_amps: 0.0,
+            has_120v_outlet_fixtures: false,
+            has_240v_outlet_fixtures: false,
         }
     }
 
@@ -1080,5 +1115,83 @@ mod tests {
             .collect();
         assert_eq!(over.len(), 1);
         assert_eq!(over[0].code, "circuit_overload");
+    }
+
+    #[test]
+    fn fractional_load_warnings_and_fixture_voltage_mismatch_are_accurate() {
+        let panel = modern_panel();
+
+        let mut frac_high = mk_breaker("b_fh", 1, full_slots(&[1]));
+        frac_high.amperage = Some(15);
+        frac_high.wire_gauge = Some("14 AWG".to_string());
+        frac_high.estimated_load_amps = 12.02;
+
+        let mut frac_over = mk_breaker("b_fo", 1, full_slots(&[3]));
+        frac_over.amperage = Some(15);
+        frac_over.wire_gauge = Some("14 AWG".to_string());
+        frac_over.estimated_load_amps = 15.04;
+
+        let mut high_200a = mk_breaker("b_200", 2, full_slots(&[5, 7]));
+        high_200a.amperage = Some(200);
+        high_200a.circuit_voltage = Some("240V".to_string());
+        high_200a.wire_gauge = None;
+        high_200a.estimated_load_amps = 200.01;
+
+        let mut mis_240_on_1p = mk_breaker("b_m240", 1, full_slots(&[9]));
+        mis_240_on_1p.has_240v_outlet_fixtures = true;
+
+        let mut mis_120_on_240 = mk_breaker("b_m120", 2, full_slots(&[11, 13]));
+        mis_120_on_240.circuit_voltage = Some("240V".to_string());
+        mis_120_on_240.has_120v_outlet_fixtures = true;
+
+        let mut valid_multi = mk_breaker("b_ok_multi", 2, full_slots(&[15, 17]));
+        valid_multi.circuit_voltage = Some("120/240V".to_string());
+        valid_multi.has_120v_outlet_fixtures = true;
+        valid_multi.has_240v_outlet_fixtures = true;
+
+        let warnings = compute_panel_warnings(
+            &panel,
+            &[
+                frac_high,
+                frac_over,
+                high_200a,
+                mis_240_on_1p,
+                mis_120_on_240,
+                valid_multi,
+            ],
+        );
+
+        let w_fh = warnings
+            .iter()
+            .find(|w| w.breaker_id.as_deref() == Some("b_fh"))
+            .unwrap();
+        assert!(w_fh.message.contains("12.02A"));
+        assert!(w_fh.message.contains("(81%)"));
+        assert!(!w_fh.message.contains("(80%)"));
+
+        let w_fo = warnings
+            .iter()
+            .find(|w| w.breaker_id.as_deref() == Some("b_fo"))
+            .unwrap();
+        assert!(w_fo.message.contains("15.04A"));
+        assert!(w_fo.message.contains("(101%)"));
+        assert!(!w_fo.message.contains("(100%)"));
+
+        let w_200 = warnings
+            .iter()
+            .find(|w| w.breaker_id.as_deref() == Some("b_200"))
+            .unwrap();
+        assert!(w_200.message.contains("200.01A"));
+        assert!(w_200.message.contains("101%"));
+
+        assert!(warnings
+            .iter()
+            .any(|w| w.breaker_id.as_deref() == Some("b_m240") && w.code == "fixture_voltage_mismatch"));
+        assert!(warnings
+            .iter()
+            .any(|w| w.breaker_id.as_deref() == Some("b_m120") && w.code == "fixture_voltage_mismatch"));
+        assert!(!warnings
+            .iter()
+            .any(|w| w.breaker_id.as_deref() == Some("b_ok_multi") && w.code == "fixture_voltage_mismatch"));
     }
 }

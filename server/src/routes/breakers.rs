@@ -43,6 +43,11 @@ struct BreakerFixtureRow {
     floor_name: String,
 }
 
+#[derive(Debug, FromRow)]
+struct CountRow {
+    count: i64,
+}
+
 fn validate_breaker_payload_fields(payload: &UpsertBreakerPayload) -> Result<String, AppError> {
     validate_max_len(payload.label.trim(), MAX_NAME_LEN, "Breaker label")?;
     validate_max_len(payload.category.trim(), MAX_NAME_LEN, "Category")?;
@@ -186,6 +191,21 @@ pub async fn update(
         ));
     }
 
+    if payload.device_role == "blank" {
+        let linked = sqlx::query_as::<_, CountRow>(
+            "SELECT COUNT(*) AS count FROM fixtures WHERE breaker_id = ?",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if linked.count > 0 {
+            return Err(AppError::BadRequest(
+                "Unlink floor-plan fixtures before changing this breaker to a blank filler plate"
+                    .to_string(),
+            ));
+        }
+    }
+
     let existing_breakers = fetch_panel_breakers_conn(&mut tx, &panel).await?;
     let existing_inputs: Vec<BreakerPlacementInput> = existing_breakers
         .iter()
@@ -310,9 +330,11 @@ pub async fn get_loads(
     _session: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<BreakerLoadsDto>, AppError> {
+    let mut tx = state.pool.begin_with("BEGIN DEFERRED").await?;
+
     let exists = sqlx::query_as::<_, BreakerRow>("SELECT * FROM breakers WHERE id = ?")
         .bind(&id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *tx)
         .await?;
     if exists.is_none() {
         return Err(AppError::NotFound(format!("Breaker '{id}' not found")));
@@ -330,7 +352,7 @@ pub async fn get_loads(
         "#,
     )
     .bind(&id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await?;
 
     let accessory_rows = sqlx::query_as::<_, OutletAccessoryRow>(
@@ -343,8 +365,10 @@ pub async fn get_loads(
         "#,
     )
     .bind(&id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await?;
+
+    tx.commit().await?;
 
     let mut accessories_by_fixture: HashMap<String, Vec<OutletAccessoryDto>> = HashMap::new();
     let mut outlet_accessory_count: i64 = 0;
@@ -406,6 +430,8 @@ fn payload_to_input(id: Option<String>, payload: &UpsertBreakerPayload) -> Break
         label: payload.label.clone(),
         slots: payload.slots.clone(),
         estimated_load_amps: 0.0,
+        has_120v_outlet_fixtures: false,
+        has_240v_outlet_fixtures: false,
     }
 }
 

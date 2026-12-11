@@ -199,6 +199,8 @@ impl BreakerDto {
             label: self.label.clone(),
             slots: self.slots.clone(),
             estimated_load_amps: self.estimated_load_amps,
+            has_120v_outlet_fixtures: false,
+            has_240v_outlet_fixtures: false,
         }
     }
 }

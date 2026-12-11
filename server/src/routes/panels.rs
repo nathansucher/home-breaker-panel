@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::StatusCode;
@@ -9,7 +9,7 @@ use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
-use crate::domain::accessory_catalog::round_amps;
+use crate::domain::accessory_catalog::{outlet_expected_voltage, round_amps};
 use crate::domain::slot_validation::{
     compute_panel_warnings, slot_phase_leg, validate_panel_config, validate_panel_resize,
     BreakerPlacementInput, PanelValidationConfig, SlotClaim,
@@ -47,6 +47,12 @@ struct BreakerLoadAggRow {
     id: String,
     total_amps: f64,
     item_count: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct BreakerFixtureTypeRow {
+    breaker_id: String,
+    fixture_type: String,
 }
 
 #[derive(Debug, FromRow)]
@@ -741,8 +747,41 @@ pub async fn fetch_panel_detail(
         breaker_label: r.breaker_label,
     });
 
-    let placement_inputs: Vec<BreakerPlacementInput> =
-        breakers.iter().map(BreakerDto::to_placement_input).collect();
+    let fixture_type_rows = sqlx::query_as::<_, BreakerFixtureTypeRow>(
+        r#"
+        SELECT DISTINCT f.breaker_id, f.fixture_type
+        FROM fixtures f
+        JOIN breakers b ON b.id = f.breaker_id
+        WHERE b.panel_id = ? AND f.fixture_type IN ('outlet', 'gfci_outlet', 'outlet_240v')
+        "#,
+    )
+    .bind(&panel.id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut outlets_120v: HashSet<String> = HashSet::new();
+    let mut outlets_240v: HashSet<String> = HashSet::new();
+    for row in fixture_type_rows {
+        match outlet_expected_voltage(&row.fixture_type) {
+            Some(120) => {
+                outlets_120v.insert(row.breaker_id);
+            }
+            Some(240) => {
+                outlets_240v.insert(row.breaker_id);
+            }
+            _ => {}
+        }
+    }
+
+    let placement_inputs: Vec<BreakerPlacementInput> = breakers
+        .iter()
+        .map(|b| {
+            let mut input = b.to_placement_input();
+            input.has_120v_outlet_fixtures = outlets_120v.contains(&b.id);
+            input.has_240v_outlet_fixtures = outlets_240v.contains(&b.id);
+            input
+        })
+        .collect();
     let warnings = compute_panel_warnings(&panel.to_validation_config(), &placement_inputs);
 
     Ok(PanelDetailDto {

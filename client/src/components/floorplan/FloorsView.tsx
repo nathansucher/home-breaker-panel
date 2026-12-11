@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Flame,
@@ -77,11 +77,14 @@ export function FloorsView({
     fixture: Fixture | null;
     pos: { x: number; y: number };
   } | null>(null);
+  const refreshSeqRef = useRef(0);
 
   const refreshAll = useCallback(async (preferId?: string | null) => {
+    const seq = ++refreshSeqRef.current;
     try {
       setError(null);
       const list = await listFloors();
+      if (seq !== refreshSeqRef.current) return;
       setFloors(list);
 
       const targetId =
@@ -92,14 +95,18 @@ export function FloorsView({
 
       if (targetId) {
         const d = await getFloor(targetId);
+        if (seq !== refreshSeqRef.current) return;
         setDetail(d);
       } else {
         setDetail(null);
       }
     } catch (err) {
+      if (seq !== refreshSeqRef.current) return;
       setError(err instanceof ApiError ? err.message : 'Failed to load floors.');
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 

@@ -175,21 +175,32 @@ export function BreakerEditorModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [loads, setLoads] = useState<BreakerLoadsResponse | null>(null);
   const [loadsLoading, setLoadsLoading] = useState(false);
+  const [loadsError, setLoadsError] = useState<string | null>(null);
   const customAmpInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!breaker || breaker.device_role === 'blank') {
       setLoads(null);
+      setLoadsError(null);
       return;
     }
     let active = true;
     setLoadsLoading(true);
+    setLoadsError(null);
     getBreakerLoads(breaker.id)
       .then((res) => {
-        if (active) setLoads(res);
+        if (active) {
+          setLoads(res);
+          setLoadsError(null);
+        }
       })
-      .catch(() => {
-        if (active) setLoads(null);
+      .catch((err) => {
+        if (active) {
+          setLoads(null);
+          setLoadsError(
+            err instanceof ApiError ? err.message : 'Failed to load circuit accessories.'
+          );
+        }
       })
       .finally(() => {
         if (active) setLoadsLoading(false);
@@ -787,6 +798,7 @@ export function BreakerEditorModal({
               breakerAmpsInput={amperage}
               loads={loads}
               loading={loadsLoading}
+              loadsError={loadsError}
             />
           )}
 
@@ -880,11 +892,13 @@ function BreakerLoadsCard({
   breakerAmpsInput,
   loads,
   loading,
+  loadsError,
 }: {
   estimatedLoadAmps: number;
   breakerAmpsInput: string;
   loads: BreakerLoadsResponse | null;
   loading: boolean;
+  loadsError: string | null;
 }) {
   const parsedAmps = Number.parseInt(breakerAmpsInput, 10);
   const breakerAmps = Number.isFinite(parsedAmps) && parsedAmps > 0 ? parsedAmps : null;
@@ -937,6 +951,8 @@ function BreakerLoadsCard({
 
       {loading ? (
         <div className="text-[11px] text-slate-400">Loading outlet accessories...</div>
+      ) : loadsError ? (
+        <div className="text-[11px] text-red-500 dark:text-red-300">{loadsError}</div>
       ) : fixturesWithAccessories.length === 0 ? (
         <div className="text-[11px] text-slate-500 dark:text-slate-400">
           No outlet accessories attached to fixtures on this circuit.

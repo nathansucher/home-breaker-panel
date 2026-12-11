@@ -36,13 +36,16 @@ pub fn outlet_expected_voltage(fixture_type: &str) -> Option<i64> {
     }
 }
 
-pub fn is_outlet_fixture_type(fixture_type: &str) -> bool {
-    outlet_expected_voltage(fixture_type).is_some()
-}
-
 /// Rounds amperage values to 2 decimal places to avoid binary float drift in load comparisons.
 pub fn round_amps(amps: f64) -> f64 {
     (amps * 100.0).round() / 100.0
+}
+
+/// Formats an amperage value with up to 2 decimal places, trimming trailing zeros.
+pub fn format_amps_trim(amps: f64) -> String {
+    let s = format!("{:.2}", round_amps(amps));
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    trimmed.to_string()
 }
 
 pub fn find_catalog_item(key: &str) -> Option<&'static CatalogAccessoryItem> {
@@ -605,9 +608,13 @@ mod tests {
         assert_eq!(outlet_expected_voltage("gfci_outlet"), Some(120));
         assert_eq!(outlet_expected_voltage("outlet_240v"), Some(240));
         assert_eq!(outlet_expected_voltage("light"), None);
-        assert!(is_outlet_fixture_type("outlet"));
-        assert!(!is_outlet_fixture_type("switch"));
+        assert!(outlet_expected_voltage("outlet").is_some());
+        assert!(outlet_expected_voltage("switch").is_none());
         assert_eq!(round_amps(12.000000000000002), 12.0);
         assert_eq!(round_amps(2.456), 2.46);
+        assert_eq!(format_amps_trim(12.0), "12");
+        assert_eq!(format_amps_trim(12.5), "12.5");
+        assert_eq!(format_amps_trim(12.02), "12.02");
+        assert_eq!(format_amps_trim(12.20), "12.2");
     }
 }

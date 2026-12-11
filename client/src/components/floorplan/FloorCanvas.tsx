@@ -695,31 +695,35 @@ export function FloorCanvas({
                 )}
 
                 {/* Outlet accessory load badge */}
-                {fix.total_load_amps > 0 && (
-                  <g transform="translate(-14, -13)">
-                    <rect
-                      x={-14}
-                      y={-7}
-                      width={28}
-                      height={14}
-                      rx={4}
-                      fill="#0f172a"
-                      stroke="#f59e0b"
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={0}
-                      y={1}
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                      fill="#fbbf24"
-                      fontSize="7.5"
-                      fontWeight="700"
-                    >
-                      {formatAmps(fix.total_load_amps)}A
-                    </text>
-                  </g>
-                )}
+                {fix.total_load_amps > 0 && (() => {
+                  const loadLabel = `${formatAmps(fix.total_load_amps)}A`;
+                  const pillWidth = Math.max(26, Math.ceil(loadLabel.length * 5.2 + 8));
+                  return (
+                    <g transform="translate(-2, -13)">
+                      <rect
+                        x={-pillWidth}
+                        y={-7}
+                        width={pillWidth}
+                        height={14}
+                        rx={4}
+                        fill="#0f172a"
+                        stroke="#f59e0b"
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={-pillWidth / 2}
+                        y={1}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fill="#fbbf24"
+                        fontSize="7.5"
+                        fontWeight="700"
+                      >
+                        {loadLabel}
+                      </text>
+                    </g>
+                  );
+                })()}
 
                 <text
                   y={24}

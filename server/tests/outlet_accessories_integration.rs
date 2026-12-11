@@ -897,3 +897,547 @@ async fn circuit_load_warnings_reassignment_cascade_search_and_backup() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn fractional_thresholds_blank_guards_voltage_warnings_and_api_edge_cases() {
+    let tmp = std::env::temp_dir().join(format!("hbp-acc-edge-{}", uuid::Uuid::new_v4()));
+    let pool = db::init_memory_pool().await.unwrap();
+    let app = build_router(AppState::new(pool, test_config(tmp.clone())));
+    let cookie = setup_authed_cookie(&app).await;
+
+    let (panel_id, b15_id, b20_id, b240_id) = create_panel_and_breakers(&app, &cookie).await;
+
+    // Create a blank filler plate on slot 3
+    let (s, blank) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/panels/{panel_id}/breakers"),
+        Some(json!({
+            "poles": 1,
+            "device_role": "blank",
+            "label": "Filler",
+            "slots": [
+                { "slot_number": 3, "half_slot": "A" },
+                { "slot_number": 3, "half_slot": "B" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let blank_id = blank["id"].as_str().unwrap().to_string();
+
+    let (s, floor) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        "/api/floors",
+        Some(json!({ "name": "Main" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let floor_id = floor["id"].as_str().unwrap().to_string();
+
+    // Reject linking fixture to blank filler plate
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(json!({
+            "breaker_id": blank_id,
+            "name": "Bad Blank Link",
+            "fixture_type": "outlet",
+            "x": 50.0,
+            "y": 50.0
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Create 120V outlet on b15 (15A) and 240V outlet on b15 (mismatch!) + 120V outlet on b240 (mismatch!)
+    let (s, out1) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(json!({
+            "breaker_id": b15_id,
+            "name": "Fractional High Outlet",
+            "fixture_type": "outlet",
+            "x": 100.0,
+            "y": 100.0
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let out1_id = out1["id"].as_str().unwrap().to_string();
+
+    // Reject changing b15 to blank while out1 is linked
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/breakers/{b15_id}"),
+        Some(json!({
+            "poles": 1,
+            "device_role": "blank",
+            "label": "Bedroom Outlets",
+            "slots": [
+                { "slot_number": 1, "half_slot": "A" },
+                { "slot_number": 1, "half_slot": "B" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, out2) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(json!({
+            "breaker_id": b20_id,
+            "name": "Mismatched 240V on 120V",
+            "fixture_type": "outlet_240v",
+            "x": 140.0,
+            "y": 100.0
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let _out2_id = out2["id"].as_str().unwrap().to_string();
+
+    let (s, out3) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(json!({
+            "breaker_id": b240_id,
+            "name": "Mismatched 120V on 240V",
+            "fixture_type": "outlet",
+            "x": 180.0,
+            "y": 100.0
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let _out3_id = out3["id"].as_str().unwrap().to_string();
+
+    // API edge cases on POST/PUT/DELETE
+    // Explicit voltage mismatch
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{out1_id}/accessories"),
+        Some(json!({ "name": "Bad Voltage", "amps": 1.0, "voltage": 240, "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Invalid category
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{out1_id}/accessories"),
+        Some(json!({ "name": "Bad Cat", "category": "bogus", "amps": 1.0, "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // 404 on non-existent accessory update/delete
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        "/api/outlet-accessories/nonexistent",
+        Some(json!({ "name": "X", "amps": 1.0, "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::DELETE,
+        "/api/outlet-accessories/nonexistent",
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Create 12.02A custom item -> warning must show 12.02A & 81%, not 12.0A / 80%
+    let (s, acc) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{out1_id}/accessories"),
+        Some(json!({ "name": "Precision Load", "amps": 12.02, "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let acc_id = acc["id"].as_str().unwrap().to_string();
+
+    // Clearing custom item name on PUT is rejected
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/outlet-accessories/{acc_id}"),
+        Some(json!({ "name": "   ", "amps": 12.02, "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (_, p_detail) =
+        api_json(&app, &cookie, Method::GET, &format!("/api/panels/{panel_id}"), None).await;
+    let warnings = p_detail["warnings"].as_array().unwrap();
+
+    let high_msg = warnings
+        .iter()
+        .find(|w| w["code"] == "circuit_high_load" && w["breaker_id"] == b15_id)
+        .unwrap()["message"]
+        .as_str()
+        .unwrap();
+    assert!(high_msg.contains("12.02A"));
+    assert!(high_msg.contains("(81%)"));
+    assert!(!high_msg.contains("(80%)"));
+
+    // Voltage mismatch warnings appear on b20 (240V outlet on 120V 1-pole) and b240 (120V outlet on 240V)
+    assert!(warnings
+        .iter()
+        .any(|w| w["code"] == "fixture_voltage_mismatch" && w["breaker_id"] == b20_id));
+    assert!(warnings
+        .iter()
+        .any(|w| w["code"] == "fixture_voltage_mismatch" && w["breaker_id"] == b240_id));
+
+    // Update to 15.04A -> warning must show 15.04A & 101%, not 15.0A / 100%
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/outlet-accessories/{acc_id}"),
+        Some(json!({ "name": "Precision Load", "amps": 15.04, "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (_, p_detail) =
+        api_json(&app, &cookie, Method::GET, &format!("/api/panels/{panel_id}"), None).await;
+    let over_msg = p_detail["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["code"] == "circuit_overload" && w["breaker_id"] == b15_id)
+        .unwrap()["message"]
+        .as_str()
+        .unwrap();
+    assert!(over_msg.contains("15.04A"));
+    assert!(over_msg.contains("101%"));
+    assert!(!over_msg.contains("100%"));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn zip_backup_negative_cases_and_upgrade_cutover_revert_preserve_outlet_loads() {
+    let tmp = std::env::temp_dir().join(format!("hbp-acc-upgz-{}", uuid::Uuid::new_v4()));
+    let pool = db::init_memory_pool().await.unwrap();
+    let app = build_router(AppState::new(pool, test_config(tmp.clone())));
+    let cookie = setup_authed_cookie(&app).await;
+
+    let (source_panel_id, b15_id, b20_id, b240_id) =
+        create_panel_and_breakers(&app, &cookie).await;
+
+    let (s, floor) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        "/api/floors",
+        Some(json!({ "name": "1st Floor" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let floor_id = floor["id"].as_str().unwrap().to_string();
+
+    let (s, outlet) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(json!({
+            "breaker_id": b15_id,
+            "name": "Kitchen Outlet",
+            "fixture_type": "outlet",
+            "x": 100.0,
+            "y": 100.0
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let outlet_id = outlet["id"].as_str().unwrap().to_string();
+
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{outlet_id}/accessories"),
+        Some(json!({ "catalog_key": "toaster", "quantity": 1 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    // 1. Create upgrade plan + planned target panel + move mapping
+    let (s, upgrade) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        "/api/upgrades",
+        Some(json!({
+            "name": "200A Panel Upgrade",
+            "source_panel_id": source_panel_id,
+            "target_panel": {
+                "name": "New 200A Panel",
+                "bus_type": "main_breaker",
+                "breaker_style": "toggle",
+                "column_layout": "odd_even",
+                "phase_layout": "alternating_rows",
+                "total_slots": 40,
+                "main_amperage": 200
+            }
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let upgrade_id = upgrade["id"].as_str().unwrap().to_string();
+    let target_panel_id = upgrade["target_panel"]["id"].as_str().unwrap().to_string();
+
+    let (s, target_breaker) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/panels/{target_panel_id}/breakers"),
+        Some(json!({
+            "poles": 1,
+            "amperage": 20,
+            "circuit_voltage": "120V",
+            "wire_gauge": "12 AWG",
+            "label": "New Kitchen Circuit",
+            "slots": [
+                { "slot_number": 1, "half_slot": "A" },
+                { "slot_number": 1, "half_slot": "B" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let target_breaker_id = target_breaker["id"].as_str().unwrap().to_string();
+
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}/mappings"),
+        Some(json!({
+            "mappings": [
+                {
+                    "source_breaker_id": b15_id,
+                    "target_breaker_id": target_breaker_id,
+                    "action": "move",
+                    "cutover_notes": "Move outlet"
+                },
+                {
+                    "source_breaker_id": b20_id,
+                    "target_breaker_id": null,
+                    "action": "retire",
+                    "cutover_notes": "Retired"
+                },
+                {
+                    "source_breaker_id": b240_id,
+                    "target_breaker_id": null,
+                    "action": "retire",
+                    "cutover_notes": "Retired"
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Mark upgrade ready and execute cutover
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::PUT,
+        &format!("/api/upgrades/{upgrade_id}"),
+        Some(json!({ "name": "200A Panel Upgrade", "status": "ready" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/upgrades/{upgrade_id}/cutover"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Load now appears on target panel's breaker
+    let (_, target_detail) = api_json(
+        &app,
+        &cookie,
+        Method::GET,
+        &format!("/api/panels/{target_panel_id}"),
+        None,
+    )
+    .await;
+    let tb = target_detail["breakers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == target_breaker_id)
+        .unwrap();
+    assert_eq!(tb["estimated_load_amps"], 10.0);
+    assert_eq!(tb["outlet_accessory_count"], 1);
+
+    // Revert cutover -> load moves back to source panel's breaker
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/upgrades/{upgrade_id}/revert"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (_, source_detail) = api_json(
+        &app,
+        &cookie,
+        Method::GET,
+        &format!("/api/panels/{source_panel_id}"),
+        None,
+    )
+    .await;
+    let sb = source_detail["breakers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == b15_id)
+        .unwrap();
+    assert_eq!(sb["estimated_load_amps"], 10.0);
+    assert_eq!(sb["outlet_accessory_count"], 1);
+
+    // 2. ZIP backup round-trip
+    let zip_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/backup/export?format=zip")
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(zip_resp.status(), StatusCode::OK);
+    let zip_bytes = zip_resp.into_body().collect().await.unwrap().to_bytes();
+
+    let zip_import_body = multipart_backup_body("hbpzipacc", "backup.zip", "application/zip", &zip_bytes);
+    let zip_import_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/backup/import")
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .header(header::CONTENT_TYPE, "multipart/form-data; boundary=hbpzipacc")
+                .body(Body::from(zip_import_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(zip_import_resp.status(), StatusCode::OK);
+    let zip_counts = body_json(zip_import_resp).await;
+    assert_eq!(zip_counts["counts"]["outlet_accessories"], 1);
+
+    // 3. Negative JSON backup validation cases
+    let json_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/backup/export?format=json")
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let json_bytes = json_resp.into_body().collect().await.unwrap().to_bytes();
+    let base_doc: Value = serde_json::from_slice(&json_bytes).unwrap();
+
+    // Known catalog_key with wrong voltage on 120V outlet
+    let mut bad_cat_key = base_doc.clone();
+    bad_cat_key["outlet_accessories"][0]["catalog_key"] = json!("electric_dryer_240v");
+    let mut bad_cat = base_doc.clone();
+    bad_cat["outlet_accessories"][0]["category"] = json!("unknown_cat");
+    let mut bad_amps = base_doc.clone();
+    bad_amps["outlet_accessories"][0]["amps"] = json!(0.0);
+    let mut bad_qty = base_doc.clone();
+    bad_qty["outlet_accessories"][0]["quantity"] = json!(100);
+    let mut bad_name = base_doc.clone();
+    bad_name["outlet_accessories"][0]["name"] = json!("   ");
+    let mut dup_id = base_doc.clone();
+    let first_acc = dup_id["outlet_accessories"][0].clone();
+    dup_id["outlet_accessories"].as_array_mut().unwrap().push(first_acc);
+    let mut missing_fx = base_doc.clone();
+    missing_fx["outlet_accessories"][0]["fixture_id"] = json!("missing-fx");
+    let mut non_outlet_fx = base_doc.clone();
+    non_outlet_fx["fixtures"][0]["fixture_type"] = json!("light");
+
+    for bad_doc in [
+        bad_cat_key,
+        bad_cat,
+        bad_amps,
+        bad_qty,
+        bad_name,
+        dup_id,
+        missing_fx,
+        non_outlet_fx,
+    ] {
+        let body = multipart_backup_body(
+            "hbpneg",
+            "bad.json",
+            "application/json",
+            serde_json::to_vec(&bad_doc).unwrap().as_slice(),
+        );
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/backup/import")
+                    .header(header::COOKIE, &cookie)
+                    .header("x-requested-with", "fetch")
+                    .header(header::CONTENT_TYPE, "multipart/form-data; boundary=hbpneg")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

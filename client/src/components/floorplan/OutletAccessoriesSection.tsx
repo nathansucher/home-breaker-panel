@@ -39,7 +39,7 @@ interface OutletAccessoriesSectionProps {
   onAdd: (draft: NewOutletAccessoryDraft) => Promise<void>;
   onUpdate: (
     item: OutletAccessoryItem,
-    next: { amps: number; quantity: number }
+    patch: { amps?: number; quantityDelta?: number }
   ) => Promise<void>;
   onDelete: (item: OutletAccessoryItem) => Promise<void>;
 }
@@ -70,8 +70,27 @@ export function OutletAccessoriesSection({
   const [customAmps, setCustomAmps] = useState('');
   const [customQty, setCustomQty] = useState('1');
 
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = useState<Set<string>>(() => new Set());
   const [actionError, setActionError] = useState<string | null>(null);
+
+  function addBusy(key: string) {
+    setBusyKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  }
+
+  function removeBusy(key: string) {
+    setBusyKeys((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  }
+
+  const isAdding = busyKeys.has('add-catalog') || busyKeys.has('add-custom');
 
   useEffect(() => {
     let active = true;
@@ -188,7 +207,7 @@ export function OutletAccessoriesSection({
       return;
     }
 
-    setBusyKey('add-catalog');
+    addBusy('add-catalog');
     try {
       await onAdd({
         catalog_key: selectedCatalogItem.key,
@@ -205,7 +224,7 @@ export function OutletAccessoriesSection({
         err instanceof ApiError ? err.message : 'Failed to add accessory.'
       );
     } finally {
-      setBusyKey(null);
+      removeBusy('add-catalog');
     }
   }
 
@@ -227,7 +246,7 @@ export function OutletAccessoriesSection({
       return;
     }
 
-    setBusyKey('add-custom');
+    addBusy('add-custom');
     try {
       await onAdd({
         catalog_key: null,
@@ -246,7 +265,7 @@ export function OutletAccessoriesSection({
         err instanceof ApiError ? err.message : 'Failed to add custom item.'
       );
     } finally {
-      setBusyKey(null);
+      removeBusy('add-custom');
     }
   }
 
@@ -254,42 +273,47 @@ export function OutletAccessoriesSection({
     const nextQty = item.quantity + delta;
     if (nextQty < 1 || nextQty > 99) return;
     setActionError(null);
-    setBusyKey(item.localId);
+    addBusy(item.localId);
     try {
-      await onUpdate(item, { amps: item.amps, quantity: nextQty });
+      await onUpdate(item, { quantityDelta: delta });
     } catch (err) {
       setActionError(
         err instanceof ApiError ? err.message : 'Failed to update quantity.'
       );
     } finally {
-      setBusyKey(null);
+      removeBusy(item.localId);
     }
   }
 
-  async function handleCommitAmps(item: OutletAccessoryItem, rawVal: string) {
+  async function handleCommitAmps(
+    item: OutletAccessoryItem,
+    rawVal: string
+  ): Promise<boolean> {
     const parsed = Number.parseFloat(rawVal);
     if (!Number.isFinite(parsed) || parsed < 0.01 || parsed > 200) {
       setActionError('Amperage must be between 0.01A and 200A.');
-      return;
+      return false;
     }
     const rounded = Math.round(parsed * 100) / 100;
-    if (rounded === item.amps) return;
+    if (rounded === item.amps) return true;
     setActionError(null);
-    setBusyKey(item.localId);
+    addBusy(item.localId);
     try {
-      await onUpdate(item, { amps: rounded, quantity: item.quantity });
+      await onUpdate(item, { amps: rounded });
+      return true;
     } catch (err) {
       setActionError(
         err instanceof ApiError ? err.message : 'Failed to update amperage.'
       );
+      return false;
     } finally {
-      setBusyKey(null);
+      removeBusy(item.localId);
     }
   }
 
   async function handleRemove(item: OutletAccessoryItem) {
     setActionError(null);
-    setBusyKey(item.localId);
+    addBusy(item.localId);
     try {
       await onDelete(item);
     } catch (err) {
@@ -297,7 +321,7 @@ export function OutletAccessoriesSection({
         err instanceof ApiError ? err.message : 'Failed to remove accessory.'
       );
     } finally {
-      setBusyKey(null);
+      removeBusy(item.localId);
     }
   }
 
@@ -317,14 +341,14 @@ export function OutletAccessoriesSection({
       {items.length > 0 ? (
         <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
           {items.map((item) => {
-            const isBusy = disabled || busyKey === item.localId;
+            const isBusy = disabled || busyKeys.has(item.localId);
             return (
               <AccessoryRowControl
                 key={item.localId}
                 item={item}
                 busy={isBusy}
                 onChangeQty={(delta) => void handleChangeQty(item, delta)}
-                onCommitAmps={(val) => void handleCommitAmps(item, val)}
+                onCommitAmps={(val) => handleCommitAmps(item, val)}
                 onRemove={() => void handleRemove(item)}
               />
             );
@@ -377,6 +401,11 @@ export function OutletAccessoriesSection({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                      }
+                    }}
                     placeholder="Filter devices (heater, fridge...)"
                     className="w-full rounded-lg border border-slate-300 bg-white pl-7 pr-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
                   />
@@ -429,6 +458,14 @@ export function OutletAccessoriesSection({
                     max="200"
                     value={catalogAmps}
                     onChange={(e) => setCatalogAmps(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (!disabled && !isAdding && selectedCatalogItem) {
+                          void handleAddCatalog();
+                        }
+                      }
+                    }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
                   />
                 </div>
@@ -443,13 +480,21 @@ export function OutletAccessoriesSection({
                     max="99"
                     value={catalogQty}
                     onChange={(e) => setCatalogQty(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (!disabled && !isAdding && selectedCatalogItem) {
+                          void handleAddCatalog();
+                        }
+                      }
+                    }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
                   />
                 </div>
 
                 <button
                   type="button"
-                  disabled={disabled || busyKey !== null || !selectedCatalogItem}
+                  disabled={disabled || isAdding || !selectedCatalogItem}
                   onClick={() => void handleAddCatalog()}
                   className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-200 dark:text-slate-950 dark:hover:bg-white"
                 >
@@ -475,6 +520,12 @@ export function OutletAccessoriesSection({
                 type="text"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (!disabled && !isAdding) void handleAddCustom();
+                  }
+                }}
                 placeholder="3D Printer, Server..."
                 className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
               />
@@ -508,6 +559,12 @@ export function OutletAccessoriesSection({
                 max="200"
                 value={customAmps}
                 onChange={(e) => setCustomAmps(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (!disabled && !isAdding) void handleAddCustom();
+                  }
+                }}
                 placeholder="3.5"
                 className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
               />
@@ -523,13 +580,19 @@ export function OutletAccessoriesSection({
                 max="99"
                 value={customQty}
                 onChange={(e) => setCustomQty(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (!disabled && !isAdding) void handleAddCustom();
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
 
             <button
               type="button"
-              disabled={disabled || busyKey !== null}
+              disabled={disabled || isAdding}
               onClick={() => void handleAddCustom()}
               className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-200 dark:text-slate-950 dark:hover:bg-white"
             >
@@ -559,7 +622,7 @@ function AccessoryRowControl({
   item: OutletAccessoryItem;
   busy: boolean;
   onChangeQty: (delta: number) => void;
-  onCommitAmps: (rawVal: string) => void;
+  onCommitAmps: (rawVal: string) => Promise<boolean>;
   onRemove: () => void;
 }) {
   const [ampsInput, setAmpsInput] = useState(String(item.amps));
@@ -567,6 +630,13 @@ function AccessoryRowControl({
   useEffect(() => {
     setAmpsInput(String(item.amps));
   }, [item.amps]);
+
+  async function commitAndResetOnFailure() {
+    const ok = await onCommitAmps(ampsInput);
+    if (!ok) {
+      setAmpsInput(String(item.amps));
+    }
+  }
 
   const rowTotal = Math.round(item.amps * item.quantity * 100) / 100;
 
@@ -614,11 +684,11 @@ function AccessoryRowControl({
             disabled={busy}
             value={ampsInput}
             onChange={(e) => setAmpsInput(e.target.value)}
-            onBlur={() => onCommitAmps(ampsInput)}
+            onBlur={() => void commitAndResetOnFailure()}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
-                onCommitAmps(ampsInput);
+                void commitAndResetOnFailure();
               }
             }}
             aria-label={`Amps for ${item.name}`}

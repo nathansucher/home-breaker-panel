@@ -39,6 +39,7 @@ const VALID_FIXTURE_TYPES: &[&str] = &[
 #[derive(Debug, FromRow)]
 struct BreakerPanelStatusRow {
     status: String,
+    device_role: String,
 }
 
 #[derive(Debug, FromRow)]
@@ -286,7 +287,7 @@ async fn validate_active_breaker(
 ) -> Result<(), AppError> {
     let row = sqlx::query_as::<_, BreakerPanelStatusRow>(
         r#"
-        SELECT p.status
+        SELECT p.status, b.device_role
         FROM breakers b
         JOIN panels p ON p.id = b.panel_id
         WHERE b.id = ?
@@ -300,6 +301,11 @@ async fn validate_active_breaker(
     if row.status != "active" {
         return Err(AppError::BadRequest(
             "Live fixtures can only be linked to breakers on active panels".to_string(),
+        ));
+    }
+    if row.device_role == "blank" {
+        return Err(AppError::BadRequest(
+            "Fixtures cannot be linked to a blank filler plate".to_string(),
         ));
     }
 

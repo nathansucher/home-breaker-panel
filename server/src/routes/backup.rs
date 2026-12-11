@@ -16,8 +16,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::auth::AuthSession;
 use crate::domain::accessory_catalog::{
-    outlet_expected_voltage, round_amps, MAX_ACCESSORIES_PER_OUTLET, MAX_ACCESSORY_AMPS,
-    MAX_ACCESSORY_QUANTITY, MIN_ACCESSORY_AMPS, VALID_ACCESSORY_CATEGORIES,
+    find_catalog_item, outlet_expected_voltage, round_amps, MAX_ACCESSORIES_PER_OUTLET,
+    MAX_ACCESSORY_AMPS, MAX_ACCESSORY_QUANTITY, MIN_ACCESSORY_AMPS, VALID_ACCESSORY_CATEGORIES,
 };
 use crate::domain::slot_validation::{
     validate_breaker_placement, validate_panel_config, BreakerPlacementInput,
@@ -699,9 +699,12 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         panel_cfgs.insert(p.id.as_str(), cfg);
     }
 
-    let mut breaker_panel_ids: HashMap<&str, &str> = HashMap::new();
+    let mut breaker_panel_ids: HashMap<&str, (&str, &str)> = HashMap::new();
     for b in &doc.breakers {
-        if breaker_panel_ids.insert(b.id.as_str(), b.panel_id.as_str()).is_some() {
+        if breaker_panel_ids
+            .insert(b.id.as_str(), (b.panel_id.as_str(), b.device_role.as_str()))
+            .is_some()
+        {
             return Err(AppError::BadRequest(format!(
                 "Duplicate breaker ID '{}' in backup",
                 b.id
@@ -714,7 +717,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
 
     let mut slots_by_breaker: HashMap<&str, Vec<SlotClaim>> = HashMap::new();
     for s in &doc.breaker_slots {
-        let Some(&owner_panel_id) = breaker_panel_ids.get(s.breaker_id.as_str()) else {
+        let Some(&(owner_panel_id, _)) = breaker_panel_ids.get(s.breaker_id.as_str()) else {
             return Err(AppError::BadRequest(format!(
                 "Breaker slot references missing breaker '{}'",
                 s.breaker_id
@@ -786,6 +789,8 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
                 .cloned()
                 .unwrap_or_default(),
             estimated_load_amps: 0.0,
+            has_120v_outlet_fixtures: false,
+            has_240v_outlet_fixtures: false,
         };
 
         let existing = breakers_by_panel.entry(b.panel_id.as_str()).or_default();
@@ -827,7 +832,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
             )));
         }
         if let Some(ref bid) = a.breaker_id {
-            let Some(&owner_pid) = breaker_panel_ids.get(bid.as_str()) else {
+            let Some(&(owner_pid, _)) = breaker_panel_ids.get(bid.as_str()) else {
                 return Err(AppError::BadRequest(format!(
                     "Accessory '{}' references missing breaker '{}'",
                     a.id, bid
@@ -963,7 +968,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         validate_finite_coord(fx.y, "Fixture y")?;
 
         if let Some(ref bid) = fx.breaker_id {
-            let Some(&pid) = breaker_panel_ids.get(bid.as_str()) else {
+            let Some(&(pid, role)) = breaker_panel_ids.get(bid.as_str()) else {
                 return Err(AppError::BadRequest(format!(
                     "Fixture '{}' references missing breaker '{}'",
                     fx.id, bid
@@ -973,6 +978,12 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
                 return Err(AppError::BadRequest(format!(
                     "Fixture '{}' links to breaker '{}' on non-active panel '{}'",
                     fx.id, bid, pid
+                )));
+            }
+            if role == "blank" {
+                return Err(AppError::BadRequest(format!(
+                    "Fixture '{}' links to blank filler plate '{}'",
+                    fx.id, bid
                 )));
             }
         }
@@ -1049,7 +1060,17 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         }
         validate_max_len(oa.name.trim(), MAX_NAME_LEN, "Outlet accessory name")?;
         if let Some(ref ck) = oa.catalog_key {
-            validate_max_len(ck.trim(), MAX_NAME_LEN, "Catalog key")?;
+            let trimmed_ck = ck.trim();
+            validate_max_len(trimmed_ck, MAX_NAME_LEN, "Catalog key")?;
+            if !trimmed_ck.is_empty()
+                && let Some(item) = find_catalog_item(trimmed_ck)
+                && item.voltage != expected_voltage
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Outlet accessory '{}' catalog_key '{}' ({}V) does not match fixture '{}' ({}V)",
+                    oa.id, trimmed_ck, item.voltage, oa.fixture_id, expected_voltage
+                )));
+            }
         }
         if !VALID_ACCESSORY_CATEGORIES.contains(&oa.category.as_str()) {
             return Err(AppError::BadRequest(format!(
