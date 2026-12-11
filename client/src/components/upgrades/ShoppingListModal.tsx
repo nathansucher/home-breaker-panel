@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { PackageCheck, Printer, X } from 'lucide-react';
 import { DEVICE_ROLE_LABELS, DeviceRole } from '../../types/panel';
 import { BomDto } from '../../types/upgrade';
@@ -13,7 +14,7 @@ export function ShoppingListModal({
   bom,
   onClose,
 }: ShoppingListModalProps) {
-  return (
+  return createPortal(
     <div className="print-only-container fixed inset-0 z-50 overflow-y-auto bg-black/80 p-4 sm:p-8 backdrop-blur-xs">
       <div className="mx-auto max-w-3xl space-y-4">
         <div className="no-print flex items-center justify-between rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-slate-100">
@@ -34,6 +35,7 @@ export function ShoppingListModal({
               type="button"
               onClick={onClose}
               className="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+              aria-label="Close"
             >
               <X className="h-4 w-4" />
             </button>
@@ -55,7 +57,7 @@ export function ShoppingListModal({
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
               1. Target Load Center / Enclosure
             </h2>
-            <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 text-xs">
+            <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 text-xs print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
               <div className="font-semibold text-sm">{bom.target_panel_name}</div>
               <div className="text-slate-700 mt-0.5">
                 {[
@@ -85,7 +87,7 @@ export function ShoppingListModal({
             ) : (
               <table className="w-full border-collapse border border-black text-left text-xs">
                 <thead>
-                  <tr className="bg-slate-200 text-[11px] uppercase">
+                  <tr className="break-inside-avoid bg-slate-200 text-[11px] uppercase print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
                     <th className="w-12 border border-black px-2 py-1 text-center">Qty</th>
                     <th className="border border-black px-2 py-1">Specification</th>
                     <th className="border border-black px-2 py-1">Role</th>
@@ -94,7 +96,7 @@ export function ShoppingListModal({
                 </thead>
                 <tbody>
                   {bom.breaker_groups.map((g, i) => (
-                    <tr key={i} className="align-top">
+                    <tr key={i} className="break-inside-avoid align-top">
                       <td className="border border-black px-2 py-1.5 text-center font-bold">
                         {g.quantity}
                       </td>
@@ -111,7 +113,7 @@ export function ShoppingListModal({
                     </tr>
                   ))}
                   {bom.filler_plate_count > 0 && (
-                    <tr>
+                    <tr className="break-inside-avoid">
                       <td className="border border-black px-2 py-1.5 text-center font-bold">
                         {bom.filler_plate_count}
                       </td>
@@ -169,6 +171,7 @@ export function ShoppingListModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

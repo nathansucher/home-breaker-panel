@@ -1,5 +1,6 @@
+import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
-import { Breaker } from '../../types/panel';
+import { ACCESSORY_TYPE_LABELS, Breaker, PanelAccessory } from '../../types/panel';
 import { NecChecklist, UpgradeDetail } from '../../types/upgrade';
 import { formatSlotSummary } from '../../utils/panelGeometry';
 
@@ -21,6 +22,17 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
     (b) => !mappedTargetIds.has(b.id) && b.device_role !== 'blank'
   );
 
+  const accessoriesList: { kind: 'carry_over' | 'new'; item: PanelAccessory }[] = [
+    ...upgrade.bom.carried_over_accessories.map((item) => ({
+      kind: 'carry_over' as const,
+      item,
+    })),
+    ...upgrade.bom.new_accessories.map((item) => ({
+      kind: 'new' as const,
+      item,
+    })),
+  ];
+
   let checklist: Partial<NecChecklist> = {};
   try {
     checklist = JSON.parse(upgrade.checklist_json || '{}');
@@ -31,13 +43,15 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
   const circuitFlags = (b: Breaker): string => {
     const flags: string[] = [];
     if (b.wire_gauge) flags.push(b.wire_gauge);
+    if (b.protection_type !== 'standard') flags.push(b.protection_type.toUpperCase());
+    if (b.is_generator_backed) flags.push('GEN-BACKED');
     if (b.conductor_material === 'aluminum') flags.push('ALUMINUM');
     if (b.is_grounded === 'no') flags.push('UNGROUNDED');
     if (b.handle_tie_group) flags.push(`MWBC:${b.handle_tie_group}`);
     return flags.join(' · ');
   };
 
-  return (
+  return createPortal(
     <div className="print-only-container fixed inset-0 z-50 overflow-y-auto bg-black/80 p-4 sm:p-8 backdrop-blur-xs">
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="no-print flex items-center justify-between rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-slate-100">
@@ -57,6 +71,7 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
               type="button"
               onClick={onClose}
               className="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+              aria-label="Close"
             >
               <X className="h-4 w-4" />
             </button>
@@ -82,7 +97,7 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
           </div>
 
           {upgrade.warnings.length > 0 && (
-            <div className="border border-black bg-amber-50 p-2.5 text-xs space-y-1">
+            <div className="border border-black bg-amber-50 p-2.5 text-xs space-y-1 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
               <div className="font-bold uppercase text-[11px]">
                 Pre-Swap Electrical Warnings ({upgrade.warnings.length})
               </div>
@@ -94,7 +109,7 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
 
           <table className="w-full border-collapse border border-black text-left text-xs">
             <thead>
-              <tr className="bg-slate-200 text-[11px] uppercase">
+              <tr className="break-inside-avoid bg-slate-200 text-[11px] uppercase print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
                 <th className="border border-black px-2 py-1">Old Slot &amp; Circuit</th>
                 <th className="border border-black px-2 py-1">Wire &amp; Flags</th>
                 <th className="w-20 border border-black px-2 py-1 text-center">Action</th>
@@ -111,9 +126,12 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
                   );
                   if (rows.length === 0) {
                     return (
-                      <tr key={src.id} className="bg-red-50">
+                      <tr
+                        key={src.id}
+                        className="break-inside-avoid bg-red-50 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]"
+                      >
                         <td className="border border-black px-2 py-1.5">
-                          <strong>#{formatSlotSummary(src.slots)}</strong> · {src.label || 'Unnamed'} ({src.amperage ?? '—'}A)
+                          <strong>#{formatSlotSummary(src.slots)}</strong> · {src.label || 'Unnamed'} ({src.amperage ?? '—'}A {src.poles}P)
                         </td>
                         <td className="border border-black px-2 py-1.5 text-[11px]">
                           {circuitFlags(src) || '—'}
@@ -131,7 +149,7 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
                       ? targetMap.get(m.target_breaker_id)
                       : undefined;
                     return (
-                      <tr key={m.id} className="align-top">
+                      <tr key={m.id} className="break-inside-avoid align-top">
                         <td className="border border-black px-2 py-1.5">
                           <strong>#{formatSlotSummary(src.slots)}</strong> ·{' '}
                           {src.label || 'Unnamed'} ({src.amperage ?? '—'}A {src.poles}P)
@@ -148,7 +166,8 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
                           ) : tgt ? (
                             <span>
                               <strong>#{formatSlotSummary(tgt.slots)}</strong> · {tgt.label || 'Unnamed'} (
-                              {tgt.amperage ?? '—'}A {tgt.poles}P {tgt.protection_type.toUpperCase()})
+                              {tgt.amperage ?? '—'}A {tgt.poles}P {tgt.protection_type.toUpperCase()}
+                              {tgt.is_generator_backed ? ' · GEN-BACKED' : ''})
                             </span>
                           ) : (
                             '—'
@@ -163,7 +182,10 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
                 })}
 
               {newOnlyTargets.map((nt) => (
-                <tr key={nt.id} className="bg-emerald-50">
+                <tr
+                  key={nt.id}
+                  className="break-inside-avoid bg-emerald-50 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]"
+                >
                   <td className="border border-black px-2 py-1.5 italic text-slate-600">
                     (New Circuit)
                   </td>
@@ -210,13 +232,82 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
             </div>
           )}
 
+          {accessoriesList.length > 0 && (
+            <div>
+              <div className="text-xs font-bold uppercase mb-1">
+                Panel Accessories &amp; Equipment ({accessoriesList.length})
+              </div>
+              <table className="w-full border-collapse border border-black text-left text-xs">
+                <thead>
+                  <tr className="break-inside-avoid bg-slate-200 text-[11px] uppercase print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
+                    <th className="w-24 border border-black px-2 py-1 text-center">Status</th>
+                    <th className="border border-black px-2 py-1">Accessory</th>
+                    <th className="border border-black px-2 py-1">Type</th>
+                    <th className="border border-black px-2 py-1">Fed By / Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {accessoriesList.map(({ kind, item }) => {
+                    const fedBreaker = item.breaker_id
+                      ? targetMap.get(item.breaker_id)
+                      : undefined;
+                    const fedText = fedBreaker
+                      ? `Fed by #${formatSlotSummary(fedBreaker.slots)} ${fedBreaker.label || 'Unnamed'}`
+                      : item.breaker_label
+                        ? `Fed by ${item.breaker_label}`
+                        : null;
+                    const details = [
+                      fedText,
+                      item.health_status !== 'unknown'
+                        ? `Health: ${item.health_status.toUpperCase()}`
+                        : null,
+                      item.notes || null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
+                    return (
+                      <tr key={item.id} className="break-inside-avoid align-top">
+                        <td className="border border-black px-2 py-1.5 text-center">
+                          <span
+                            className={`inline-block rounded-xs border border-black px-1.5 py-0.5 text-[10px] font-bold uppercase print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact] ${
+                              kind === 'carry_over' ? 'bg-amber-100' : 'bg-emerald-100'
+                            }`}
+                          >
+                            {kind === 'carry_over' ? 'CARRY OVER' : 'NEW'}
+                          </span>
+                        </td>
+                        <td className="border border-black px-2 py-1.5">
+                          <strong>{item.name}</strong>
+                          {(item.manufacturer || item.model_number) && (
+                            <span className="text-[11px] text-slate-700">
+                              {' '}
+                              — {[item.manufacturer, item.model_number].filter(Boolean).join(' ')}
+                            </span>
+                          )}
+                        </td>
+                        <td className="border border-black px-2 py-1.5 text-[11px]">
+                          {ACCESSORY_TYPE_LABELS[item.accessory_type] ??
+                            item.accessory_type.replace('_', ' ')}
+                        </td>
+                        <td className="border border-black px-2 py-1.5 text-[11px]">
+                          {details || '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2 border-t border-slate-400 pt-3 text-[11px]">
             <div>
               <div className="font-bold uppercase mb-1">NEC Code Checklist</div>
               <ul className="space-y-0.5">
                 <li>[{checklist.spd_230_67 ? 'x' : ' '}] Whole-House Type 2 SPD (NEC 230.67)</li>
-                <li>[{checklist.ext_disconnect_230_85 ? 'x' : ' '}] Exterior Emergency Disconnect / Role Check (NEC 230.85)</li>
-                <li>[{checklist.grounding_rods ? 'x' : ' '}] Grounding Electrode System / Bonding</li>
+                <li>[{checklist.ext_disconnect_230_85 ? 'x' : ' '}] Exterior Disconnect / Subpanel N/G Isolation (NEC 230.85)</li>
+                <li>[{checklist.grounding_rods ? 'x' : ' '}] Grounding Electrode System &amp; Bonding</li>
                 <li>[{checklist.permit_pulled ? 'x' : ' '}] Utility / AHJ Permit &amp; Inspection</li>
               </ul>
             </div>
@@ -229,6 +320,7 @@ export function CutoverSheetPrint({ upgrade, onClose }: CutoverSheetPrintProps) 
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
