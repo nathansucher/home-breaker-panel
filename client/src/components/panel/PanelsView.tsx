@@ -273,6 +273,7 @@ export function PanelsView({
 
             <div className="space-y-4">
               <AccessoriesDrawer
+                key={detail.id}
                 panel={detail}
                 onChanged={() => refreshAll(detail.id)}
               />

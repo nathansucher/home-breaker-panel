@@ -955,7 +955,7 @@ async fn execute_cutover_inside_tx(
         source_panel_prev_status: locked_source_panel.status.clone(),
         target_panel_id: upgrade.target_panel_id.clone(),
         target_panel_prev_status: locked_target_panel.status.clone(),
-        upgrade_prev_status: Some(upgrade.status.clone()),
+        upgrade_prev_status: Some(locked_row.status.clone()),
         fixture_breakers,
         panel_location_pins,
         upstream_feeder_breakers,

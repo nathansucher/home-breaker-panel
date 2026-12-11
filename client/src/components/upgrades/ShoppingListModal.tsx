@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { PackageCheck, Printer, X } from 'lucide-react';
-import { DEVICE_ROLE_LABELS, DeviceRole } from '../../types/panel';
+import { ACCESSORY_TYPE_LABELS, DEVICE_ROLE_LABELS, DeviceRole } from '../../types/panel';
 import { BomDto } from '../../types/upgrade';
 
 interface ShoppingListModalProps {
@@ -53,8 +53,8 @@ export function ShoppingListModal({
           </div>
 
           {/* Target Panel Enclosure */}
-          <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+          <div className="break-inside-avoid">
+            <h2 className="break-after-avoid text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
               1. Target Load Center / Enclosure
             </h2>
             <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 text-xs print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
@@ -77,7 +77,7 @@ export function ShoppingListModal({
 
           {/* Grouped New Breakers */}
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+            <h2 className="break-after-avoid text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
               2. Circuit Breakers ({bom.breaker_groups.reduce((s, g) => s + g.quantity, 0)} total)
             </h2>
             {bom.breaker_groups.length === 0 ? (
@@ -133,7 +133,7 @@ export function ShoppingListModal({
 
           {/* New Accessories */}
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+            <h2 className="break-after-avoid text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
               3. New Accessories to Purchase ({bom.new_accessories.length})
             </h2>
             {bom.new_accessories.length === 0 ? (
@@ -141,8 +141,11 @@ export function ShoppingListModal({
             ) : (
               <ul className="list-disc pl-5 text-xs space-y-1">
                 {bom.new_accessories.map((a) => (
-                  <li key={a.id}>
-                    <strong>{a.name}</strong> ({a.accessory_type.replace('_', ' ')})
+                  <li key={a.id} className="break-inside-avoid">
+                    <strong>{a.name}</strong> (
+                    {ACCESSORY_TYPE_LABELS[a.accessory_type] ??
+                      a.accessory_type.replace('_', ' ')}
+                    )
                     {a.manufacturer || a.model_number
                       ? ` — ${[a.manufacturer, a.model_number].filter(Boolean).join(' ')}`
                       : ''}
@@ -154,7 +157,7 @@ export function ShoppingListModal({
 
           {/* Carried-Over Accessories */}
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+            <h2 className="break-after-avoid text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
               4. Carried-Over Existing Accessories ({bom.carried_over_accessories.length})
             </h2>
             {bom.carried_over_accessories.length === 0 ? (
@@ -162,7 +165,7 @@ export function ShoppingListModal({
             ) : (
               <ul className="list-disc pl-5 text-xs space-y-1">
                 {bom.carried_over_accessories.map((a) => (
-                  <li key={a.id}>
+                  <li key={a.id} className="break-inside-avoid">
                     <strong>{a.name}</strong> (reuse from existing panel)
                   </li>
                 ))}

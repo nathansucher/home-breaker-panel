@@ -28,6 +28,10 @@
     overflow: visible !important;
     backdrop-filter: none !important;
   }
+  .print-only-container > div {
+    max-width: 100% !important;
+    margin: 0 !important;
+  }
   .print-sheet {
     box-shadow: none !important;
     border: none !important;
@@ -39,6 +43,10 @@
   }
   .print-sheet thead {
     display: table-header-group;
+  }
+  .print-sheet tbody.print-row-group {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .print-sheet tr {
     break-inside: avoid;
