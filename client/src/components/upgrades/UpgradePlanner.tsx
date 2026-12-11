@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -9,6 +9,7 @@ import {
   Printer,
   RotateCcw,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import { listPanels } from '../../api/panels';
@@ -48,6 +49,36 @@ interface UpgradePlannerProps {
   onMutatedLiveData?: () => void;
 }
 
+const EMPTY_CHECKLIST: NecChecklist = {
+  spd_230_67: false,
+  ext_disconnect_230_85: false,
+  grounding_rods: false,
+  permit_pulled: false,
+};
+
+function parseChecklist(raw: string | undefined): NecChecklist {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    return {
+      spd_230_67: Boolean(parsed.spd_230_67),
+      ext_disconnect_230_85: Boolean(parsed.ext_disconnect_230_85),
+      grounding_rods: Boolean(parsed.grounding_rods),
+      permit_pulled: Boolean(parsed.permit_pulled),
+    };
+  } catch {
+    return { ...EMPTY_CHECKLIST };
+  }
+}
+
+function checklistsEqual(a: NecChecklist, b: NecChecklist): boolean {
+  return (
+    a.spd_230_67 === b.spd_230_67 &&
+    a.ext_disconnect_230_85 === b.ext_disconnect_230_85 &&
+    a.grounding_rods === b.grounding_rods &&
+    a.permit_pulled === b.permit_pulled
+  );
+}
+
 export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   const [upgrades, setUpgrades] = useState<UpgradeSummary[]>([]);
   const [activePanels, setActivePanels] = useState<PanelSummary[]>([]);
@@ -71,14 +102,30 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   } | null>(null);
 
   // Local editable checklist & notes synced from detail
-  const [checklist, setChecklist] = useState<NecChecklist>({
-    spd_230_67: false,
-    ext_disconnect_230_85: false,
-    grounding_rods: false,
-    permit_pulled: false,
-  });
+  const [checklist, setChecklist] = useState<NecChecklist>({ ...EMPTY_CHECKLIST });
   const [electricianNotes, setElectricianNotes] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
+  const [metaSaveStatus, setMetaSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [flushingBeforeOpen, setFlushingBeforeOpen] = useState(false);
+
+  const detailRef = useRef<UpgradeDetail | null>(null);
+  detailRef.current = detail;
+  const checklistRef = useRef<NecChecklist>(checklist);
+  const notesRef = useRef<string>(electricianNotes);
+  const pendingMetaPromiseRef = useRef<Promise<boolean> | null>(null);
+  const metaSaveSeqRef = useRef(0);
+  const rowFlushersRef = useRef(new Map<string, () => Promise<boolean>>());
+
+  const registerRowFlusher = useCallback(
+    (sourceBreakerId: string, flusher: (() => Promise<boolean>) | null) => {
+      if (flusher) {
+        rowFlushersRef.current.set(sourceBreakerId, flusher);
+      } else {
+        rowFlushersRef.current.delete(sourceBreakerId);
+      }
+    },
+    []
+  );
 
   const refreshAll = useCallback(async (preferId?: string | null) => {
     try {
@@ -98,26 +145,22 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
 
       if (targetId) {
         const d = await getUpgrade(targetId);
+        detailRef.current = d;
         setDetail(d);
+        const parsedChecklist = parseChecklist(d.checklist_json);
+        checklistRef.current = parsedChecklist;
+        notesRef.current = d.electrician_notes;
+        setChecklist(parsedChecklist);
         setElectricianNotes(d.electrician_notes);
-        try {
-          const parsed = JSON.parse(d.checklist_json || '{}');
-          setChecklist({
-            spd_230_67: Boolean(parsed.spd_230_67),
-            ext_disconnect_230_85: Boolean(parsed.ext_disconnect_230_85),
-            grounding_rods: Boolean(parsed.grounding_rods),
-            permit_pulled: Boolean(parsed.permit_pulled),
-          });
-        } catch {
-          setChecklist({
-            spd_230_67: false,
-            ext_disconnect_230_85: false,
-            grounding_rods: false,
-            permit_pulled: false,
-          });
-        }
+        setMetaSaveStatus('idle');
       } else {
+        detailRef.current = null;
         setDetail(null);
+        checklistRef.current = { ...EMPTY_CHECKLIST };
+        notesRef.current = '';
+        setChecklist({ ...EMPTY_CHECKLIST });
+        setElectricianNotes('');
+        setMetaSaveStatus('idle');
       }
     } catch (err) {
       setError(
@@ -132,28 +175,117 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     refreshAll();
   }, [refreshAll]);
 
+  const persistMeta = useCallback(
+    (nextChecklist: NecChecklist, nextNotes: string): Promise<boolean> => {
+      const current = detailRef.current;
+      if (!current) return Promise.resolve(true);
+
+      const seq = ++metaSaveSeqRef.current;
+      setSavingMeta(true);
+      setMetaSaveStatus('saving');
+      setError(null);
+
+      const run = (async () => {
+        try {
+          const updated = await updateUpgrade(current.id, {
+            name: current.name,
+            status: current.status === 'ready' ? 'ready' : 'draft',
+            target_date: current.target_date,
+            electrician_notes: nextNotes,
+            checklist_json: JSON.stringify(nextChecklist),
+          });
+          if (seq === metaSaveSeqRef.current) {
+            detailRef.current = updated;
+            setDetail(updated);
+            setMetaSaveStatus('saved');
+          }
+          return true;
+        } catch (err) {
+          setError(err instanceof ApiError ? err.message : 'Failed to save checklist.');
+          if (seq === metaSaveSeqRef.current) {
+            setMetaSaveStatus('idle');
+          }
+          return false;
+        } finally {
+          if (seq === metaSaveSeqRef.current) {
+            setSavingMeta(false);
+          }
+        }
+      })();
+
+      pendingMetaPromiseRef.current = run.finally(() => {
+        if (pendingMetaPromiseRef.current === run) {
+          pendingMetaPromiseRef.current = null;
+        }
+      });
+
+      return pendingMetaPromiseRef.current;
+    },
+    []
+  );
+
+  const flushPendingChanges = useCallback(async (): Promise<boolean> => {
+    if (pendingMetaPromiseRef.current) {
+      const ok = await pendingMetaPromiseRef.current;
+      if (!ok) return false;
+    }
+
+    const latest = detailRef.current;
+    const locked = latest?.status === 'completed' || latest?.status === 'cancelled';
+    if (latest && !locked) {
+      const latestPersisted = parseChecklist(latest.checklist_json);
+      if (
+        notesRef.current !== latest.electrician_notes ||
+        !checklistsEqual(checklistRef.current, latestPersisted)
+      ) {
+        const ok = await persistMeta(checklistRef.current, notesRef.current);
+        if (!ok) return false;
+      }
+    }
+
+    const rowResults = await Promise.all(
+      Array.from(rowFlushersRef.current.values()).map((fn) => fn())
+    );
+    return rowResults.every(Boolean);
+  }, [persistMeta]);
+
   async function selectUpgrade(id: string) {
+    if (id !== selectedId) {
+      await flushPendingChanges();
+    }
     setSelectedId(id);
     await refreshAll(id);
   }
 
   async function handleSaveMeta() {
-    if (!detail) return;
-    setSavingMeta(true);
-    setError(null);
+    await persistMeta(checklistRef.current, notesRef.current);
+  }
+
+  async function handleOpenCutoverSheet() {
+    setFlushingBeforeOpen(true);
     try {
-      const updated = await updateUpgrade(detail.id, {
-        name: detail.name,
-        status: detail.status === 'ready' ? 'ready' : 'draft',
-        target_date: detail.target_date,
-        electrician_notes: electricianNotes,
-        checklist_json: JSON.stringify(checklist),
-      });
-      setDetail(updated);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to save checklist.');
+      const ok = await flushPendingChanges();
+      if (ok) {
+        setShowCutoverSheet(true);
+      }
     } finally {
-      setSavingMeta(false);
+      setFlushingBeforeOpen(false);
+    }
+  }
+
+  async function handleOpenCutoverModal(mode: 'cutover' | 'revert') {
+    if (mode === 'cutover') {
+      setFlushingBeforeOpen(true);
+      try {
+        const ok = await flushPendingChanges();
+        if (ok) {
+          setCutoverModalMode('cutover');
+        }
+      } finally {
+        setFlushingBeforeOpen(false);
+      }
+    } else {
+      setCutoverModalMode('revert');
     }
   }
 
@@ -197,6 +329,21 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     }
   }
 
+  const isLocked =
+    detail?.status === 'completed' || detail?.status === 'cancelled';
+
+  const persistedChecklist = useMemo(
+    () => parseChecklist(detail?.checklist_json),
+    [detail?.checklist_json]
+  );
+
+  const isMetaDirty = Boolean(
+    detail &&
+      !isLocked &&
+      (electricianNotes !== detail.electrician_notes ||
+        !checklistsEqual(checklist, persistedChecklist))
+  );
+
   if (loading) {
     return (
       <div className="py-12 text-center text-sm text-slate-400">
@@ -204,9 +351,6 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
       </div>
     );
   }
-
-  const isLocked =
-    detail?.status === 'completed' || detail?.status === 'cancelled';
 
   const carriedSourceIds = new Set(
     detail?.target_panel.accessories
@@ -273,8 +417,9 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
 
             <button
               type="button"
-              onClick={() => setShowCutoverSheet(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              disabled={flushingBeforeOpen}
+              onClick={handleOpenCutoverSheet}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
             >
               <Printer className="h-3.5 w-3.5" />
               Cutover Sheet
@@ -283,7 +428,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
             {detail.status === 'completed' && detail.has_revert_snapshot ? (
               <button
                 type="button"
-                onClick={() => setCutoverModalMode('revert')}
+                onClick={() => handleOpenCutoverModal('revert')}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -292,8 +437,9 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
             ) : !isLocked ? (
               <button
                 type="button"
-                onClick={() => setCutoverModalMode('cutover')}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                disabled={flushingBeforeOpen}
+                onClick={() => handleOpenCutoverModal('cutover')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Execute Cutover
@@ -396,6 +542,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                         upgrade={detail}
                         sourceBreaker={src}
                         locked={Boolean(isLocked)}
+                        registerFlusher={registerRowFlusher}
                         onUpdated={(updated) => setDetail(updated)}
                         onError={setError}
                       />
@@ -501,20 +648,33 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
 
               {/* NEC Pre-Swap Code Checklist & Electrician Notes */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold">
                     <ClipboardCheck className="h-4 w-4 text-amber-500" />
                     NEC Pre-Swap Code Checklist
                   </div>
                   {!isLocked && (
-                    <button
-                      type="button"
-                      disabled={savingMeta}
-                      onClick={handleSaveMeta}
-                      className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-                    >
-                      {savingMeta ? 'Saving...' : 'Save Notes'}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {savingMeta ? (
+                        <span className="text-[11px] text-slate-400">Saving...</span>
+                      ) : isMetaDirty ? (
+                        <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                          Unsaved changes
+                        </span>
+                      ) : metaSaveStatus === 'saved' ? (
+                        <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                          Saved
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={savingMeta || !isMetaDirty}
+                        onClick={handleSaveMeta}
+                        className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+                      >
+                        {savingMeta ? 'Saving...' : 'Save Checklist & Notes'}
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -547,12 +707,15 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                         type="checkbox"
                         disabled={Boolean(isLocked)}
                         checked={checklist[item.key]}
-                        onChange={(e) =>
-                          setChecklist((c) => ({
-                            ...c,
+                        onChange={(e) => {
+                          const nextChecklist = {
+                            ...checklistRef.current,
                             [item.key]: e.target.checked,
-                          }))
-                        }
+                          };
+                          checklistRef.current = nextChecklist;
+                          setChecklist(nextChecklist);
+                          void persistMeta(nextChecklist, notesRef.current);
+                        }}
                         className="mt-0.5 h-4 w-4"
                       />
                       <span>{item.label}</span>
@@ -568,7 +731,19 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                     rows={2}
                     disabled={Boolean(isLocked)}
                     value={electricianNotes}
-                    onChange={(e) => setElectricianNotes(e.target.value)}
+                    onChange={(e) => {
+                      notesRef.current = e.target.value;
+                      setElectricianNotes(e.target.value);
+                    }}
+                    onBlur={() => {
+                      if (!detail || isLocked) return;
+                      if (
+                        notesRef.current !== detail.electrician_notes ||
+                        !checklistsEqual(checklistRef.current, persistedChecklist)
+                      ) {
+                        void persistMeta(checklistRef.current, notesRef.current);
+                      }
+                    }}
                     className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
@@ -628,6 +803,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
 
               <AccessoriesDrawer
                 panel={detail.target_panel}
+                readOnly={Boolean(isLocked)}
                 onChanged={() => refreshAll(detail.id)}
               />
             </div>
@@ -701,79 +877,164 @@ function SourceBreakerMappingRow({
   upgrade,
   sourceBreaker,
   locked,
+  registerFlusher,
   onUpdated,
   onError,
 }: {
   upgrade: UpgradeDetail;
   sourceBreaker: Breaker;
   locked: boolean;
+  registerFlusher?: (sourceBreakerId: string, flusher: (() => Promise<boolean>) | null) => void;
   onUpdated: (detail: UpgradeDetail) => void;
   onError: (msg: string) => void;
 }) {
-  const existing = upgrade.mappings.filter(
-    (m) => m.source_breaker_id === sourceBreaker.id
+  const existing = useMemo(
+    () => upgrade.mappings.filter((m) => m.source_breaker_id === sourceBreaker.id),
+    [upgrade.mappings, sourceBreaker.id]
   );
-  const initialAction: MappingAction = existing[0]?.action ?? 'move';
-  const initialTargets = existing
-    .map((m) => m.target_breaker_id)
-    .filter((id): id is string => Boolean(id));
-
-  const [action, setAction] = useState<MappingAction>(initialAction);
-  const [targetIds, setTargetIds] = useState<string[]>(initialTargets);
-  const [cutoverNotes, setCutoverNotes] = useState(
-    existing[0]?.cutover_notes ?? ''
-  );
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setAction(existing[0]?.action ?? 'move');
-    setTargetIds(
+  const persistedAction: MappingAction = existing[0]?.action ?? 'move';
+  const persistedTargets = useMemo(
+    () =>
       existing
         .map((m) => m.target_breaker_id)
-        .filter((id): id is string => Boolean(id))
-    );
-    setCutoverNotes(existing[0]?.cutover_notes ?? '');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [upgrade.id, upgrade.mappings.length, sourceBreaker.id]);
+        .filter((id): id is string => Boolean(id)),
+    [existing]
+  );
+  const persistedNotes = existing[0]?.cutover_notes ?? '';
+  const existingKey = useMemo(
+    () =>
+      existing
+        .map(
+          (m) =>
+            `${m.id}:${m.action}:${m.target_breaker_id ?? ''}:${m.cutover_notes}`
+        )
+        .join('|'),
+    [existing]
+  );
+
+  const [action, setAction] = useState<MappingAction>(persistedAction);
+  const [targetIds, setTargetIds] = useState<string[]>(persistedTargets);
+  const [cutoverNotes, setCutoverNotes] = useState(persistedNotes);
+  const [saving, setSaving] = useState(false);
+
+  const actionRef = useRef<MappingAction>(action);
+  const targetIdsRef = useRef<string[]>(targetIds);
+  const cutoverNotesRef = useRef<string>(cutoverNotes);
+  const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
+  const persistedRef = useRef({
+    isMapped: existing.length > 0,
+    action: persistedAction,
+    targets: persistedTargets,
+    notes: persistedNotes,
+    locked,
+  });
+  persistedRef.current = {
+    isMapped: existing.length > 0,
+    action: persistedAction,
+    targets: persistedTargets,
+    notes: persistedNotes,
+    locked,
+  };
+
+  useEffect(() => {
+    actionRef.current = persistedAction;
+    targetIdsRef.current = persistedTargets;
+    cutoverNotesRef.current = persistedNotes;
+    setAction(persistedAction);
+    setTargetIds(persistedTargets);
+    setCutoverNotes(persistedNotes);
+  }, [upgrade.id, sourceBreaker.id, existingKey, persistedAction, persistedTargets, persistedNotes]);
 
   const isMapped = existing.length > 0;
+  const hasSameTargets =
+    targetIds.length === persistedTargets.length &&
+    targetIds.every((id, idx) => id === persistedTargets[idx]);
+  const isRowDirty = isMapped
+    ? action !== persistedAction || !hasSameTargets || cutoverNotes !== persistedNotes
+    : action === 'retire' || targetIds.length > 0 || cutoverNotes.length > 0;
+
   const targetChoices = upgrade.target_panel.breakers.filter(
     (b) => b.device_role !== 'blank'
   );
 
-  async function saveMapping(nextAction: MappingAction, nextTargets: string[], notes: string) {
-    setSaving(true);
-    try {
-      if (nextAction === 'retire') {
-        const updated = await upsertUpgradeMappings(upgrade.id, [
-          {
-            source_breaker_id: sourceBreaker.id,
-            target_breaker_id: null,
-            action: 'retire',
-            cutover_notes: notes,
-          },
-        ]);
-        onUpdated(updated);
-      } else {
-        if (nextTargets.length === 0) {
-          setSaving(false);
-          return;
-        }
-        const rows = nextTargets.map((tid) => ({
-          source_breaker_id: sourceBreaker.id,
-          target_breaker_id: tid,
-          action: nextAction,
-          cutover_notes: notes,
-        }));
-        const updated = await upsertUpgradeMappings(upgrade.id, rows);
-        onUpdated(updated);
+  const saveMapping = useCallback(
+    (nextAction: MappingAction, nextTargets: string[], notes: string): Promise<boolean> => {
+      if (nextAction !== 'retire' && nextTargets.length === 0) {
+        return Promise.resolve(false);
       }
-    } catch (err) {
-      onError(err instanceof ApiError ? err.message : 'Failed to save mapping.');
-    } finally {
-      setSaving(false);
-    }
-  }
+
+      setSaving(true);
+      const run = (async () => {
+        try {
+          if (nextAction === 'retire') {
+            const updated = await upsertUpgradeMappings(upgrade.id, [
+              {
+                source_breaker_id: sourceBreaker.id,
+                target_breaker_id: null,
+                action: 'retire',
+                cutover_notes: notes,
+              },
+            ]);
+            onUpdated(updated);
+          } else {
+            const rows = nextTargets.map((tid) => ({
+              source_breaker_id: sourceBreaker.id,
+              target_breaker_id: tid,
+              action: nextAction,
+              cutover_notes: notes,
+            }));
+            const updated = await upsertUpgradeMappings(upgrade.id, rows);
+            onUpdated(updated);
+          }
+          return true;
+        } catch (err) {
+          onError(err instanceof ApiError ? err.message : 'Failed to save mapping.');
+          return false;
+        } finally {
+          setSaving(false);
+        }
+      })();
+
+      inFlightSaveRef.current = run.finally(() => {
+        if (inFlightSaveRef.current === run) {
+          inFlightSaveRef.current = null;
+        }
+      });
+
+      return inFlightSaveRef.current;
+    },
+    [upgrade.id, sourceBreaker.id, onUpdated, onError]
+  );
+
+  useEffect(() => {
+    if (!registerFlusher) return;
+    const flushRow = async (): Promise<boolean> => {
+      if (inFlightSaveRef.current) {
+        const ok = await inFlightSaveRef.current;
+        if (!ok) return false;
+      }
+      const p = persistedRef.current;
+      if (p.locked) return true;
+
+      const curAction = actionRef.current;
+      const curTargets = targetIdsRef.current;
+      const curNotes = cutoverNotesRef.current;
+      const sameTargets =
+        curTargets.length === p.targets.length &&
+        curTargets.every((id, idx) => id === p.targets[idx]);
+      const dirty = p.isMapped
+        ? curAction !== p.action || !sameTargets || curNotes !== p.notes
+        : curAction === 'retire' || curTargets.length > 0;
+      if (!dirty) return true;
+      if (curAction !== 'retire' && curTargets.length === 0) {
+        return true;
+      }
+      return saveMapping(curAction, curTargets, curNotes);
+    };
+
+    registerFlusher(sourceBreaker.id, flushRow);
+    return () => registerFlusher(sourceBreaker.id, null);
+  }, [registerFlusher, sourceBreaker.id, saveMapping]);
 
   async function clearMapping() {
     setSaving(true);
@@ -823,15 +1084,25 @@ function SourceBreakerMappingRow({
           )}
         </div>
 
-        <span
-          className={`rounded-sm px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-            isMapped
-              ? 'bg-emerald-500/15 text-emerald-500'
-              : 'bg-amber-500/20 text-amber-500'
-          }`}
-        >
-          {isMapped ? existing[0].action : 'Unmapped'}
-        </span>
+        <div className="flex items-center gap-1.5">
+          {!locked && saving && (
+            <span className="text-[10px] text-slate-400">Saving...</span>
+          )}
+          {!locked && !saving && isRowDirty && (
+            <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
+              Unsaved
+            </span>
+          )}
+          <span
+            className={`rounded-sm px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+              isMapped
+                ? 'bg-emerald-500/15 text-emerald-500'
+                : 'bg-amber-500/20 text-amber-500'
+            }`}
+          >
+            {isMapped ? existing[0].action : 'Unmapped'}
+          </span>
+        </div>
       </div>
 
       {!locked && (
@@ -841,14 +1112,26 @@ function SourceBreakerMappingRow({
             disabled={saving}
             onChange={(e) => {
               const nextAct = e.target.value as MappingAction;
+              actionRef.current = nextAct;
               setAction(nextAct);
               if (nextAct === 'retire') {
+                targetIdsRef.current = [];
                 setTargetIds([]);
-                saveMapping('retire', [], cutoverNotes);
-              } else if (nextAct !== 'split' && targetIds.length > 1) {
-                const single = [targetIds[0]];
-                setTargetIds(single);
-                saveMapping(nextAct, single, cutoverNotes);
+                void saveMapping('retire', [], cutoverNotesRef.current);
+              } else if (nextAct !== 'split') {
+                const nextTargets =
+                  targetIdsRef.current.length > 1
+                    ? [targetIdsRef.current[0]]
+                    : targetIdsRef.current;
+                if (nextTargets !== targetIdsRef.current) {
+                  targetIdsRef.current = nextTargets;
+                  setTargetIds(nextTargets);
+                }
+                if (nextTargets.length > 0) {
+                  void saveMapping(nextAct, nextTargets, cutoverNotesRef.current);
+                }
+              } else if (targetIdsRef.current.length > 0) {
+                void saveMapping('split', targetIdsRef.current, cutoverNotesRef.current);
               }
             }}
             className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -883,12 +1166,17 @@ function SourceBreakerMappingRow({
                     >
                       <input
                         type="checkbox"
+                        disabled={saving}
                         checked={checked}
                         onChange={(e) => {
                           const next = e.target.checked
-                            ? [...targetIds, tb.id]
-                            : targetIds.filter((id) => id !== tb.id);
+                            ? [...targetIdsRef.current, tb.id]
+                            : targetIdsRef.current.filter((id) => id !== tb.id);
+                          targetIdsRef.current = next;
                           setTargetIds(next);
+                          if (next.length > 0) {
+                            void saveMapping('split', next, cutoverNotesRef.current);
+                          }
                         }}
                       />
                       #{formatSlotSummary(tb.slots)} {tb.label || 'Unnamed'}
@@ -904,8 +1192,11 @@ function SourceBreakerMappingRow({
               onChange={(e) => {
                 const tid = e.target.value;
                 const next = tid ? [tid] : [];
+                targetIdsRef.current = next;
                 setTargetIds(next);
-                if (tid) saveMapping(action, next, cutoverNotes);
+                if (tid) {
+                  void saveMapping(actionRef.current, next, cutoverNotesRef.current);
+                }
               }}
               className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
             >
@@ -922,8 +1213,8 @@ function SourceBreakerMappingRow({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              disabled={saving || (action !== 'retire' && targetIds.length === 0)}
-              onClick={() => saveMapping(action, targetIds, cutoverNotes)}
+              disabled={saving || !isRowDirty || (action !== 'retire' && targetIds.length === 0)}
+              onClick={() => void saveMapping(action, targetIds, cutoverNotes)}
               className="rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-500 hover:bg-amber-500/30 disabled:opacity-40"
             >
               Save
@@ -946,7 +1237,32 @@ function SourceBreakerMappingRow({
         <input
           type="text"
           value={cutoverNotes}
-          onChange={(e) => setCutoverNotes(e.target.value)}
+          disabled={saving}
+          onChange={(e) => {
+            cutoverNotesRef.current = e.target.value;
+            setCutoverNotes(e.target.value);
+          }}
+          onBlur={() => {
+            if (
+              cutoverNotesRef.current !== persistedNotes &&
+              (actionRef.current === 'retire' || targetIdsRef.current.length > 0)
+            ) {
+              void saveMapping(
+                actionRef.current,
+                targetIdsRef.current,
+                cutoverNotesRef.current
+              );
+            }
+          }}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              cutoverNotesRef.current !== persistedNotes &&
+              (actionRef.current === 'retire' || targetIdsRef.current.length > 0)
+            ) {
+              e.currentTarget.blur();
+            }
+          }}
           placeholder="Cutover note (e.g., Top entry short wire — land in upper 10 slots)"
           className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-900"
         />
@@ -1022,9 +1338,19 @@ function CreateUpgradeModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
       <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center gap-2.5">
-          <Zap className="h-5 w-5 text-amber-500" />
-          <h2 className="text-base font-semibold">Plan Panel Upgrade / Swap</h2>
+        <div className="mb-4 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <Zap className="h-5 w-5 text-amber-500" />
+            <h2 className="text-base font-semibold">Plan Panel Upgrade / Swap</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">

@@ -25,16 +25,40 @@ export function CutoverConfirmModal({
   const [loading, setLoading] = useState(mode === 'cutover');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
-    if (mode !== 'cutover') return;
+    if (mode !== 'cutover') {
+      setLoading(false);
+      setPreview(null);
+      setError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setPreview(null);
+    setError(null);
+
     getCutoverPreview(upgrade.id)
-      .then(setPreview)
-      .catch((err) =>
-        setError(err instanceof ApiError ? err.message : 'Failed to load cutover preview.')
-      )
-      .finally(() => setLoading(false));
-  }, [upgrade.id, mode]);
+      .then((res) => {
+        if (!cancelled) setPreview(res);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(
+            err instanceof ApiError ? err.message : 'Failed to load cutover preview.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [upgrade.id, mode, retryNonce]);
 
   async function handleConfirm() {
     setBusy(true);
@@ -63,6 +87,7 @@ export function CutoverConfirmModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -141,8 +166,17 @@ export function CutoverConfirmModal({
         ) : null}
 
         {error && (
-          <div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
-            {error}
+          <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+            <span>{error}</span>
+            {mode === 'cutover' && !loading && !preview && (
+              <button
+                type="button"
+                onClick={() => setRetryNonce((n) => n + 1)}
+                className="shrink-0 rounded-md border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-500/25 dark:text-red-300"
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
 
