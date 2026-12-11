@@ -299,6 +299,14 @@ export function PanelsView({
             setShowPanelModal(null);
             refreshAll(saved.id);
           }}
+          onPhotoChanged={(updated) => {
+            setDetail(updated);
+            setPanels((prev) =>
+              prev.map((p) =>
+                p.id === updated.id ? { ...p, photo_path: updated.photo_path } : p
+              )
+            );
+          }}
           onDeleted={() => {
             setShowPanelModal(null);
             refreshAll(null);

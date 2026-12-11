@@ -86,67 +86,124 @@ export type BreakerGeometryMode =
   | 'tandem'
   | 'quad_2p';
 
+function computeVerticalRowSlots(
+  panel: PanelDetail,
+  anchorSlot: number,
+  spanRows: number
+): number[] {
+  const max = Math.max(1, panel.total_slots);
+  const clampedAnchor = Math.max(1, Math.min(max, anchorSlot));
+  let step = 1;
+  let colMin = 1;
+  let colMax = max;
+
+  if (panel.column_layout === 'odd_even') {
+    step = 2;
+    if (clampedAnchor % 2 === 1) {
+      colMin = 1;
+      colMax = max % 2 === 1 ? max : Math.max(1, max - 1);
+    } else {
+      colMin = Math.min(2, max);
+      colMax = max % 2 === 0 ? max : Math.max(colMin, max - 1);
+    }
+  } else if (panel.column_layout === 'sequential') {
+    const half = Math.ceil(max / 2);
+    if (clampedAnchor <= half) {
+      colMin = 1;
+      colMax = half;
+    } else {
+      colMin = half + 1;
+      colMax = max;
+    }
+  }
+
+  const maxStart = colMax - step * (spanRows - 1);
+  let start = maxStart >= colMin ? Math.max(colMin, Math.min(clampedAnchor, maxStart)) : colMin;
+  if (step === 2 && (start - colMin) % 2 !== 0) {
+    start = Math.max(colMin, start - 1);
+  }
+
+  const result: number[] = [];
+  for (let i = 0; i < spanRows; i++) {
+    const slot = start + i * step;
+    if (slot <= colMax) {
+      result.push(slot);
+    }
+  }
+  return result;
+}
+
 export function defaultSlotsForMode(
   panel: PanelDetail,
   mode: BreakerGeometryMode,
   anchorSlot: number,
   half: 'A' | 'B' = 'A'
 ): SlotClaim[] {
-  const step = panel.column_layout === 'odd_even' ? 2 : 1;
-  const max = panel.total_slots;
+  const max = Math.max(1, panel.total_slots);
+  const safeAnchor = Math.max(1, Math.min(max, anchorSlot));
 
   switch (mode) {
     case '1p_full':
       return [
-        { slot_number: anchorSlot, half_slot: 'A' },
-        { slot_number: anchorSlot, half_slot: 'B' },
+        { slot_number: safeAnchor, half_slot: 'A' },
+        { slot_number: safeAnchor, half_slot: 'B' },
       ];
     case 'tandem':
-      return [{ slot_number: anchorSlot, half_slot: half }];
-    case '2p_vertical': {
-      const s2 = Math.min(anchorSlot + step, max);
-      return [
-        { slot_number: anchorSlot, half_slot: 'A' },
-        { slot_number: anchorSlot, half_slot: 'B' },
-        { slot_number: s2, half_slot: 'A' },
-        { slot_number: s2, half_slot: 'B' },
-      ];
-    }
+      return [{ slot_number: safeAnchor, half_slot: half }];
+    case '2p_vertical':
+      return computeVerticalRowSlots(panel, safeAnchor, 2).flatMap((slot) => [
+        { slot_number: slot, half_slot: 'A' as const },
+        { slot_number: slot, half_slot: 'B' as const },
+      ]);
     case '2p_horizontal': {
-      let s1 = anchorSlot;
-      let s2 = anchorSlot + 1;
+      let s1 = safeAnchor;
+      let s2: number | null = null;
+
       if (panel.column_layout === 'odd_even') {
-        s1 = anchorSlot % 2 === 1 ? anchorSlot : Math.max(1, anchorSlot - 1);
-        s2 = Math.min(s1 + 1, max);
+        s1 = safeAnchor % 2 === 1 ? safeAnchor : Math.max(1, safeAnchor - 1);
+        if (s1 + 1 > max && s1 > 2) {
+          s1 -= 2;
+        }
+        s2 = s1 + 1 <= max ? s1 + 1 : null;
       } else if (panel.column_layout === 'sequential') {
         const halfCol = Math.ceil(max / 2);
-        s1 = anchorSlot <= halfCol ? anchorSlot : Math.max(1, anchorSlot - halfCol);
-        s2 = Math.min(s1 + halfCol, max);
+        s1 = safeAnchor <= halfCol ? safeAnchor : Math.max(1, safeAnchor - halfCol);
+        if (s1 + halfCol > max && s1 > 1) {
+          s1 = Math.max(1, max - halfCol);
+        }
+        const candidate = s1 + halfCol;
+        s2 = candidate <= max && candidate !== s1 ? candidate : null;
+      } else {
+        s1 = max >= 2 ? Math.min(safeAnchor, max - 1) : safeAnchor;
+        s2 = s1 + 1 <= max ? s1 + 1 : null;
       }
-      return [
+
+      const claims: SlotClaim[] = [
         { slot_number: s1, half_slot: 'A' },
         { slot_number: s1, half_slot: 'B' },
-        { slot_number: s2, half_slot: 'A' },
-        { slot_number: s2, half_slot: 'B' },
       ];
+      if (s2 !== null) {
+        claims.push(
+          { slot_number: s2, half_slot: 'A' },
+          { slot_number: s2, half_slot: 'B' }
+        );
+      }
+      return claims;
     }
-    case '3p_vertical': {
-      const s2 = Math.min(anchorSlot + step, max);
-      const s3 = Math.min(anchorSlot + step * 2, max);
-      return [
-        { slot_number: anchorSlot, half_slot: 'A' },
-        { slot_number: anchorSlot, half_slot: 'B' },
-        { slot_number: s2, half_slot: 'A' },
-        { slot_number: s2, half_slot: 'B' },
-        { slot_number: s3, half_slot: 'A' },
-        { slot_number: s3, half_slot: 'B' },
-      ];
-    }
+    case '3p_vertical':
+      return computeVerticalRowSlots(panel, safeAnchor, 3).flatMap((slot) => [
+        { slot_number: slot, half_slot: 'A' as const },
+        { slot_number: slot, half_slot: 'B' as const },
+      ]);
     case 'quad_2p': {
-      const s2 = Math.min(anchorSlot + step, max);
+      const rowSlots = computeVerticalRowSlots(panel, safeAnchor, 2);
+      const secondHalf: 'A' | 'B' = half === 'B' ? 'A' : 'B';
+      if (rowSlots.length < 2) {
+        return [{ slot_number: rowSlots[0], half_slot: half }];
+      }
       return [
-        { slot_number: anchorSlot, half_slot: 'B' },
-        { slot_number: s2, half_slot: 'A' },
+        { slot_number: rowSlots[0], half_slot: half },
+        { slot_number: rowSlots[1], half_slot: secondHalf },
       ];
     }
   }

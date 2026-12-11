@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { ChangeEvent, FormEvent, useState } from 'react';
 import { Trash2, Upload, X } from 'lucide-react';
 import {
   createPanel,
@@ -22,6 +22,7 @@ import {
 interface PanelEditorModalProps {
   panel: PanelDetail | null;
   onSaved: (panel: PanelDetail) => void;
+  onPhotoChanged?: (panel: PanelDetail) => void;
   onDeleted: (panelId: string) => void;
   onClose: () => void;
 }
@@ -29,6 +30,7 @@ interface PanelEditorModalProps {
 export function PanelEditorModal({
   panel,
   onSaved,
+  onPhotoChanged,
   onDeleted,
   onClose,
 }: PanelEditorModalProps) {
@@ -53,13 +55,18 @@ export function PanelEditorModal({
     String(panel?.split_upper_slots ?? 8)
   );
   const [mainAmperage, setMainAmperage] = useState(
-    panel?.main_amperage ? String(panel.main_amperage) : '200'
+    isEdit
+      ? panel.main_amperage !== null
+        ? String(panel.main_amperage)
+        : ''
+      : '200'
   );
   const [voltage, setVoltage] = useState(panel?.voltage ?? '120/240V');
   const [manufacturer, setManufacturer] = useState(panel?.manufacturer ?? '');
   const [modelNumber, setModelNumber] = useState(panel?.model_number ?? '');
   const [notes, setNotes] = useState(panel?.notes ?? '');
   const [sortOrder, setSortOrder] = useState(String(panel?.sort_order ?? 0));
+  const [photoPath, setPhotoPath] = useState<string | null>(panel?.photo_path ?? null);
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -120,16 +127,42 @@ export function PanelEditorModal({
     setError(null);
 
     const parsedSlots = Number.parseInt(totalSlots, 10);
-    if (!Number.isFinite(parsedSlots) || parsedSlots < 1) {
-      setError('Total slots must be a positive number.');
+    if (!Number.isFinite(parsedSlots) || parsedSlots < 1 || parsedSlots > 120) {
+      setError('Total slots must be between 1 and 120.');
+      return;
+    }
+
+    if (columnLayout !== 'single' && parsedSlots % 2 !== 0) {
+      setError('2-column panels must have an even total slots count.');
       return;
     }
 
     const parsedUpper =
       busType === 'split_bus' ? Number.parseInt(splitUpperSlots, 10) : null;
+    if (
+      busType === 'split_bus' &&
+      (parsedUpper === null ||
+        !Number.isFinite(parsedUpper) ||
+        parsedUpper <= 0 ||
+        parsedUpper >= parsedSlots ||
+        parsedUpper % 2 !== 0)
+    ) {
+      setError(
+        'Upper bus slots must be a positive even number strictly less than total slots.'
+      );
+      return;
+    }
+
     const parsedAmps = mainAmperage.trim()
       ? Number.parseInt(mainAmperage, 10)
       : null;
+    if (
+      parsedAmps !== null &&
+      (!Number.isFinite(parsedAmps) || parsedAmps < 1 || parsedAmps > 2000)
+    ) {
+      setError('Main amperage must be between 1 and 2000.');
+      return;
+    }
 
     const payload: UpsertPanelInput = {
       name: name.trim(),
@@ -176,13 +209,16 @@ export function PanelEditorModal({
     }
   }
 
-  async function handlePhotoUpload(file: File | undefined) {
+  async function handlePhotoUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
     if (!panel || !file) return;
     setUploadingPhoto(true);
     setError(null);
     try {
       const updated = await uploadPanelPhoto(panel.id, file);
-      onSaved(updated);
+      setPhotoPath(updated.photo_path);
+      onPhotoChanged?.(updated);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to upload photo.');
     } finally {
@@ -196,7 +232,8 @@ export function PanelEditorModal({
     setError(null);
     try {
       const updated = await deletePanelPhoto(panel.id);
-      onSaved(updated);
+      setPhotoPath(updated.photo_path);
+      onPhotoChanged?.(updated);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to remove photo.');
     } finally {
@@ -217,6 +254,7 @@ export function PanelEditorModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -352,6 +390,7 @@ export function PanelEditorModal({
                 type="number"
                 min={1}
                 max={120}
+                step={columnLayout === 'single' ? 1 : 2}
                 required
                 value={totalSlots}
                 onChange={(e) => setTotalSlots(e.target.value)}
@@ -367,6 +406,7 @@ export function PanelEditorModal({
                 <input
                   type="number"
                   min={2}
+                  max={Math.max(2, (Number.parseInt(totalSlots, 10) || 20) - 2)}
                   step={2}
                   required
                   value={splitUpperSlots}
@@ -379,11 +419,11 @@ export function PanelEditorModal({
               <label className="mb-1 block text-xs font-medium">Service / Main Amps</label>
               <input
                 type="number"
-                min={10}
-                max={600}
+                min={1}
+                max={2000}
                 value={mainAmperage}
                 onChange={(e) => setMainAmperage(e.target.value)}
-                placeholder="e.g. 200"
+                placeholder="e.g. 200 (blank for MLO)"
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
@@ -467,10 +507,10 @@ export function PanelEditorModal({
                       accept="image/png,image/jpeg,image/webp"
                       className="hidden"
                       disabled={uploadingPhoto}
-                      onChange={(e) => handlePhotoUpload(e.target.files?.[0])}
+                      onChange={handlePhotoUpload}
                     />
                   </label>
-                  {panel.photo_path && (
+                  {photoPath && (
                     <button
                       type="button"
                       onClick={handlePhotoDelete}
@@ -482,9 +522,9 @@ export function PanelEditorModal({
                   )}
                 </div>
               </div>
-              {panel.photo_path && (
+              {photoPath && (
                 <img
-                  src={`/api/uploads/${encodeURIComponent(panel.photo_path)}`}
+                  src={`/api/uploads/${encodeURIComponent(photoPath)}`}
                   alt={`${panel.name} reference`}
                   className="mt-2.5 max-h-40 rounded-lg border border-slate-300 object-contain dark:border-slate-700"
                 />
@@ -521,9 +561,9 @@ export function PanelEditorModal({
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="rounded-lg border border-slate-400 px-3 py-1.5 font-medium"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  Cancel
+                  Keep Panel
                 </button>
               </div>
             </div>
