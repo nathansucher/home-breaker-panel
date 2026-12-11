@@ -230,9 +230,11 @@ export function PanelsView({
                 <div
                   key={`${w.code}-${i}`}
                   className={`flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs ${
-                    w.severity === 'warning'
-                      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                      : 'bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                    w.code === 'circuit_overload'
+                      ? 'bg-red-500/10 text-red-600 dark:text-red-300'
+                      : w.severity === 'warning'
+                        ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                        : 'bg-sky-500/10 text-sky-700 dark:text-sky-300'
                   }`}
                 >
                   {w.severity === 'warning' ? (

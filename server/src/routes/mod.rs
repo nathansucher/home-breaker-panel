@@ -5,6 +5,7 @@ pub mod breakers;
 pub mod fixtures;
 pub mod floors;
 pub mod health;
+pub mod outlet_accessories;
 pub mod panels;
 pub mod rooms;
 pub mod search;

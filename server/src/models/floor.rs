@@ -85,6 +85,49 @@ pub struct RoomDto {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, FromRow)]
+pub struct OutletAccessoryRow {
+    pub id: String,
+    pub fixture_id: String,
+    pub catalog_key: Option<String>,
+    pub name: String,
+    pub category: String,
+    pub amps: f64,
+    pub voltage: i64,
+    pub quantity: i64,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OutletAccessoryDto {
+    pub id: String,
+    pub fixture_id: String,
+    pub catalog_key: Option<String>,
+    pub name: String,
+    pub category: String,
+    pub amps: f64,
+    pub voltage: i64,
+    pub quantity: i64,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertOutletAccessoryPayload {
+    pub catalog_key: Option<String>,
+    pub name: Option<String>,
+    pub category: Option<String>,
+    pub amps: Option<f64>,
+    pub voltage: Option<i64>,
+    #[serde(default = "default_quantity")]
+    pub quantity: i64,
+    #[serde(default)]
+    pub notes: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct FixtureDto {
     pub id: String,
@@ -107,6 +150,8 @@ pub struct FixtureDto {
     pub x: f64,
     pub y: f64,
     pub notes: String,
+    pub accessories: Vec<OutletAccessoryDto>,
+    pub total_load_amps: f64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -180,4 +225,7 @@ fn default_opacity() -> f64 {
 }
 fn default_room_color() -> String {
     "#334155".to_string()
+}
+fn default_quantity() -> i64 {
+    1
 }

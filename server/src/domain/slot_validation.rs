@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::accessory_catalog::round_amps;
 use crate::error::AppError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -66,6 +67,7 @@ pub struct BreakerPlacementInput {
     pub device_role: String,
     pub label: String,
     pub slots: Vec<SlotClaim>,
+    pub estimated_load_amps: f64,
 }
 
 pub const VALID_PANEL_STATUSES: &[&str] = &["active", "planned", "archived"];
@@ -669,9 +671,9 @@ pub fn compute_panel_warnings(
         }
     }
 
-    // 2. Per-breaker conductor, Pushmatic hardware, and interlock checks
+    // 2. Per-breaker load, conductor, Pushmatic hardware, and interlock checks
     for b in breakers {
-        if matches!(b.device_role.as_str(), "blank" | "spare") {
+        if b.device_role == "blank" {
             continue;
         }
         let label = if b.label.trim().is_empty() {
@@ -679,6 +681,40 @@ pub fn compute_panel_warnings(
         } else {
             b.label.trim()
         };
+
+        if let Some(amp) = b.amperage
+            && amp > 0
+            && b.estimated_load_amps.is_finite()
+            && b.estimated_load_amps > 0.0
+        {
+            let load = round_amps(b.estimated_load_amps);
+            let limit = amp as f64;
+            let limit_80 = round_amps(limit * 0.8);
+            let pct = ((load / limit) * 100.0).round();
+            if load > limit {
+                warnings.push(ElectricalWarning {
+                    severity: "warning".to_string(),
+                    code: "circuit_overload".to_string(),
+                    breaker_id: b.id.clone(),
+                    message: format!(
+                        "{label}: Estimated outlet load ({load:.1}A) exceeds {amp}A breaker rating ({pct:.0}%)."
+                    ),
+                });
+            } else if load > limit_80 {
+                warnings.push(ElectricalWarning {
+                    severity: "warning".to_string(),
+                    code: "circuit_high_load".to_string(),
+                    breaker_id: b.id.clone(),
+                    message: format!(
+                        "{label}: Estimated outlet load ({load:.1}A) exceeds 80% continuous load guideline ({limit_80:.1}A) for a {amp}A breaker ({pct:.0}%)."
+                    ),
+                });
+            }
+        }
+
+        if b.device_role == "spare" {
+            continue;
+        }
 
         if b.device_role == "generator_interlock" && panel.bus_type == "split_bus" {
             warnings.push(ElectricalWarning {
@@ -874,6 +910,7 @@ mod tests {
             device_role: "branch".to_string(),
             label: format!("Breaker {id}"),
             slots,
+            estimated_load_amps: 0.0,
         }
     }
 
@@ -1005,5 +1042,43 @@ mod tests {
         let warnings = compute_panel_warnings(&panel, &[b1, b2]);
         assert!(warnings.iter().any(|w| w.code == "overfused_conductor"));
         assert!(warnings.iter().any(|w| w.code == "mwbc_same_leg"));
+    }
+
+    #[test]
+    fn circuit_load_warnings_respect_80_and_100_percent_thresholds() {
+        let panel = modern_panel();
+
+        let mut at_80 = mk_breaker("b_ok", 1, full_slots(&[1]));
+        at_80.amperage = Some(15);
+        at_80.wire_gauge = Some("14 AWG".to_string());
+        at_80.estimated_load_amps = 12.0;
+
+        let mut over_80 = mk_breaker("b_high", 1, full_slots(&[3]));
+        over_80.amperage = Some(15);
+        over_80.wire_gauge = Some("14 AWG".to_string());
+        over_80.estimated_load_amps = 12.5;
+
+        let mut over_100 = mk_breaker("b_over", 1, full_slots(&[5]));
+        over_100.amperage = Some(15);
+        over_100.wire_gauge = Some("14 AWG".to_string());
+        over_100.estimated_load_amps = 16.0;
+
+        let warnings = compute_panel_warnings(&panel, &[at_80, over_80, over_100]);
+
+        assert!(!warnings.iter().any(|w| w.breaker_id.as_deref() == Some("b_ok")));
+
+        let high: Vec<_> = warnings
+            .iter()
+            .filter(|w| w.breaker_id.as_deref() == Some("b_high"))
+            .collect();
+        assert_eq!(high.len(), 1);
+        assert_eq!(high[0].code, "circuit_high_load");
+
+        let over: Vec<_> = warnings
+            .iter()
+            .filter(|w| w.breaker_id.as_deref() == Some("b_over"))
+            .collect();
+        assert_eq!(over.len(), 1);
+        assert_eq!(over[0].code, "circuit_overload");
     }
 }

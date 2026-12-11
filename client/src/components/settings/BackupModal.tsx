@@ -128,7 +128,11 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
             <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-600 dark:text-emerald-300">
               Restored {result.counts.panels} panels, {result.counts.breakers} breakers,{' '}
               {result.counts.floors} floors, {result.counts.rooms} rooms,{' '}
-              {result.counts.fixtures} fixtures, and {result.counts.uploads_restored} images.
+              {result.counts.fixtures} fixtures
+              {result.counts.outlet_accessories
+                ? `, ${result.counts.outlet_accessories} outlet accessories`
+                : ''}
+              , and {result.counts.uploads_restored} images.
             </div>
           )}
         </div>

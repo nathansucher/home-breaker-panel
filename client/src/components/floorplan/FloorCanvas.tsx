@@ -5,6 +5,7 @@ import {
   FloorDetail,
   Point2D,
   Room,
+  formatAmps,
 } from '../../types/floor';
 import { safeHexColor } from '../../utils/color';
 import { polygonBounds, snapToGrid } from '../../utils/floorGeometry';
@@ -622,6 +623,13 @@ export function FloorCanvas({
                   onEditFixture(fix);
                 }}
               >
+                <title>
+                  {fix.accessories.length > 0
+                    ? `${fix.name} — ${formatAmps(fix.total_load_amps)}A (${fix.accessories
+                        .map((a) => `${a.name} ×${a.quantity}`)
+                        .join(', ')})`
+                    : fix.name}
+                </title>
                 {(isSelected || isHighlighted) && (
                   <circle
                     r={21}
@@ -684,6 +692,33 @@ export function FloorCanvas({
                     stroke="#0f172a"
                     strokeWidth={1.5}
                   />
+                )}
+
+                {/* Outlet accessory load badge */}
+                {fix.total_load_amps > 0 && (
+                  <g transform="translate(-14, -13)">
+                    <rect
+                      x={-14}
+                      y={-7}
+                      width={28}
+                      height={14}
+                      rx={4}
+                      fill="#0f172a"
+                      stroke="#f59e0b"
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={0}
+                      y={1}
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                      fill="#fbbf24"
+                      fontSize="7.5"
+                      fontWeight="700"
+                    >
+                      {formatAmps(fix.total_load_amps)}A
+                    </text>
+                  </g>
                 )}
 
                 <text

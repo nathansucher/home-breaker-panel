@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -8,10 +8,15 @@ use sqlx::{FromRow, SqliteConnection};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
+use crate::domain::accessory_catalog::round_amps;
 use crate::domain::slot_validation::{validate_breaker_placement, BreakerPlacementInput};
 use crate::domain::validation::{validate_hex_color, validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
-use crate::models::panel::{BreakerDto, BreakerRow, UpsertBreakerPayload};
+use crate::models::floor::{OutletAccessoryDto, OutletAccessoryRow};
+use crate::models::panel::{
+    BreakerDto, BreakerFixtureLoadDto, BreakerLoadsDto, BreakerRow, UpsertBreakerPayload,
+};
+use crate::routes::outlet_accessories::outlet_accessory_row_to_dto;
 use crate::routes::panels::{
     fetch_panel_breakers, fetch_panel_breakers_conn, fetch_panel_row, fetch_panel_row_conn,
 };
@@ -27,6 +32,15 @@ struct TargetPanelStatusRow {
 #[derive(Debug, FromRow)]
 struct TargetEdgeRow {
     target_panel_id: String,
+}
+
+#[derive(Debug, FromRow)]
+struct BreakerFixtureRow {
+    fixture_id: String,
+    fixture_name: String,
+    fixture_type: String,
+    room_name: Option<String>,
+    floor_name: String,
 }
 
 fn validate_breaker_payload_fields(payload: &UpsertBreakerPayload) -> Result<String, AppError> {
@@ -291,6 +305,91 @@ pub async fn delete(
     Ok(Json(OkResponse { ok: true }))
 }
 
+pub async fn get_loads(
+    State(state): State<AppState>,
+    _session: AuthSession,
+    Path(id): Path<String>,
+) -> Result<Json<BreakerLoadsDto>, AppError> {
+    let exists = sqlx::query_as::<_, BreakerRow>("SELECT * FROM breakers WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("Breaker '{id}' not found")));
+    }
+
+    let fixture_rows = sqlx::query_as::<_, BreakerFixtureRow>(
+        r#"
+        SELECT fx.id AS fixture_id, fx.name AS fixture_name, fx.fixture_type,
+               r.name AS room_name, fl.name AS floor_name
+        FROM fixtures fx
+        JOIN floors fl ON fl.id = fx.floor_id
+        LEFT JOIN rooms r ON r.id = fx.room_id
+        WHERE fx.breaker_id = ?
+        ORDER BY fl.level_order ASC, r.name ASC, fx.name ASC
+        "#,
+    )
+    .bind(&id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let accessory_rows = sqlx::query_as::<_, OutletAccessoryRow>(
+        r#"
+        SELECT oa.*
+        FROM outlet_accessories oa
+        JOIN fixtures fx ON fx.id = oa.fixture_id
+        WHERE fx.breaker_id = ?
+        ORDER BY oa.created_at ASC
+        "#,
+    )
+    .bind(&id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut accessories_by_fixture: HashMap<String, Vec<OutletAccessoryDto>> = HashMap::new();
+    let mut outlet_accessory_count: i64 = 0;
+    for row in accessory_rows {
+        outlet_accessory_count += 1;
+        accessories_by_fixture
+            .entry(row.fixture_id.clone())
+            .or_default()
+            .push(outlet_accessory_row_to_dto(row));
+    }
+
+    let mut total_breaker_amps = 0.0;
+    let fixtures: Vec<BreakerFixtureLoadDto> = fixture_rows
+        .into_iter()
+        .map(|fx| {
+            let accessories = accessories_by_fixture
+                .remove(&fx.fixture_id)
+                .unwrap_or_default();
+            let total_load_amps = round_amps(
+                accessories
+                    .iter()
+                    .map(|a| a.amps * (a.quantity as f64))
+                    .sum(),
+            );
+            total_breaker_amps += total_load_amps;
+            BreakerFixtureLoadDto {
+                fixture_id: fx.fixture_id,
+                fixture_name: fx.fixture_name,
+                fixture_type: fx.fixture_type,
+                room_name: fx.room_name,
+                floor_name: fx.floor_name,
+                total_load_amps,
+                accessories,
+            }
+        })
+        .collect();
+
+    Ok(Json(BreakerLoadsDto {
+        breaker_id: id,
+        estimated_load_amps: round_amps(total_breaker_amps),
+        outlet_accessory_count,
+        fixtures,
+    }))
+}
+
 fn payload_to_input(id: Option<String>, payload: &UpsertBreakerPayload) -> BreakerPlacementInput {
     BreakerPlacementInput {
         id,
@@ -306,6 +405,7 @@ fn payload_to_input(id: Option<String>, payload: &UpsertBreakerPayload) -> Break
         device_role: payload.device_role.clone(),
         label: payload.label.clone(),
         slots: payload.slots.clone(),
+        estimated_load_amps: 0.0,
     }
 }
 

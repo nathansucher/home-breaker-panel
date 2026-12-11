@@ -8,6 +8,7 @@ use sqlx::{FromRow, SqliteConnection};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
+use crate::domain::accessory_catalog::outlet_expected_voltage;
 use crate::domain::validation::{validate_finite_coord, validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
 use crate::models::floor::{FixtureDto, FixtureRow, FloorRow, RoomRow, UpsertFixturePayload};
@@ -53,6 +54,11 @@ struct RoomFloorRow {
 #[derive(Debug, FromRow)]
 struct GfciParentRow {
     protected_by_fixture_id: Option<String>,
+}
+
+#[derive(Debug, FromRow)]
+struct CountRow {
+    count: i64,
 }
 
 pub async fn create(
@@ -151,6 +157,30 @@ pub async fn update(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Fixture '{id}' not found")))?;
+
+    if payload.fixture_type != existing.fixture_type {
+        let acc_count = sqlx::query_as::<_, CountRow>(
+            "SELECT COUNT(*) AS count FROM outlet_accessories WHERE fixture_id = ?",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if acc_count.count > 0 {
+            let next_voltage = outlet_expected_voltage(&payload.fixture_type);
+            let prev_voltage = outlet_expected_voltage(&existing.fixture_type);
+            if next_voltage.is_none() {
+                return Err(AppError::BadRequest(
+                    "Remove attached outlet accessories before changing this fixture to a non-outlet type".to_string(),
+                ));
+            }
+            if next_voltage != prev_voltage {
+                return Err(AppError::BadRequest(
+                    "Remove attached outlet accessories before changing between 120V and 240V outlet types".to_string(),
+                ));
+            }
+        }
+    }
 
     let breaker_id = normalize_opt(payload.breaker_id.as_deref());
     if let Some(ref bid) = breaker_id {

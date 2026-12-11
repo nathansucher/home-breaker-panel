@@ -31,6 +31,8 @@ import {
   FloorSummary,
   Point2D,
   Room,
+  formatAmps,
+  isOutletFixtureType,
 } from '../../types/floor';
 import { getUpstreamGfciChain, polygonBounds } from '../../utils/floorGeometry';
 import { FixtureEditorModal } from './FixtureEditorModal';
@@ -507,6 +509,22 @@ export function FloorsView({
                     </span>
                   )}
                 </div>
+
+                {isOutletFixtureType(selectedFixture.fixture_type) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-600 dark:text-amber-300 tabular-nums">
+                      Load: {formatAmps(selectedFixture.total_load_amps)}A
+                    </span>
+                    {selectedFixture.accessories.map((acc) => (
+                      <span
+                        key={acc.id}
+                        className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A)
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -610,11 +628,19 @@ export function FloorsView({
       {fixtureModal && detail && (
         <FixtureEditorModal
           floor={detail}
-          fixture={fixtureModal.fixture}
+          fixture={
+            fixtureModal.fixture
+              ? (detail.fixtures.find((f) => f.id === fixtureModal.fixture!.id) ??
+                fixtureModal.fixture)
+              : null
+          }
           initialPos={fixtureModal.pos}
           onSaved={() => {
             setFixtureModal(null);
             refreshAll(detail.id);
+          }}
+          onAccessoriesChanged={() => {
+            void refreshAll(detail.id);
           }}
           onDeleted={() => {
             setFixtureModal(null);

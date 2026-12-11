@@ -1,10 +1,16 @@
-import { FormEvent, useRef, useState } from 'react';
-import { AlertTriangle, Trash2, X } from 'lucide-react';
-import { createBreaker, deleteBreaker, updateBreaker } from '../../api/panels';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, PlugZap, Trash2, X } from 'lucide-react';
+import {
+  createBreaker,
+  deleteBreaker,
+  getBreakerLoads,
+  updateBreaker,
+} from '../../api/panels';
 import { ApiError } from '../../api/client';
 import {
   BREAKER_CATEGORIES,
   Breaker,
+  BreakerLoadsResponse,
   BusSection,
   CircuitVoltage,
   ConductorMaterial,
@@ -18,7 +24,9 @@ import {
   SlotClaim,
   UpsertBreakerInput,
   WIRE_GAUGE_PRESETS,
+  getCircuitLoadStatus,
 } from '../../types/panel';
+import { formatAmps } from '../../types/floor';
 import {
   BreakerGeometryMode,
   defaultSlotsForMode,
@@ -165,7 +173,31 @@ export function BreakerEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [loads, setLoads] = useState<BreakerLoadsResponse | null>(null);
+  const [loadsLoading, setLoadsLoading] = useState(false);
   const customAmpInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!breaker || breaker.device_role === 'blank') {
+      setLoads(null);
+      return;
+    }
+    let active = true;
+    setLoadsLoading(true);
+    getBreakerLoads(breaker.id)
+      .then((res) => {
+        if (active) setLoads(res);
+      })
+      .catch(() => {
+        if (active) setLoads(null);
+      })
+      .finally(() => {
+        if (active) setLoadsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [breaker]);
 
   const anchorSlot = slots[0]?.slot_number ?? initialSlot;
   const anchorHalf = slots[0]?.half_slot ?? initialHalf;
@@ -749,6 +781,15 @@ export function BreakerEditorModal({
             </div>
           </div>
 
+          {isEdit && deviceRole !== 'blank' && (
+            <BreakerLoadsCard
+              estimatedLoadAmps={loads?.estimated_load_amps ?? breaker.estimated_load_amps}
+              breakerAmpsInput={amperage}
+              loads={loads}
+              loading={loadsLoading}
+            />
+          )}
+
           <div>
             <label className="mb-1 block text-xs font-medium">Notes</label>
             <textarea
@@ -830,6 +871,109 @@ export function BreakerEditorModal({
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+function BreakerLoadsCard({
+  estimatedLoadAmps,
+  breakerAmpsInput,
+  loads,
+  loading,
+}: {
+  estimatedLoadAmps: number;
+  breakerAmpsInput: string;
+  loads: BreakerLoadsResponse | null;
+  loading: boolean;
+}) {
+  const parsedAmps = Number.parseInt(breakerAmpsInput, 10);
+  const breakerAmps = Number.isFinite(parsedAmps) && parsedAmps > 0 ? parsedAmps : null;
+  const status = getCircuitLoadStatus(estimatedLoadAmps, breakerAmps);
+  const fixturesWithAccessories =
+    loads?.fixtures.filter((f) => f.accessories.length > 0) ?? [];
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <PlugZap className="h-3.5 w-3.5 text-amber-500" />
+          Circuit Load Calculation
+        </div>
+        <span
+          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+            status.level === 'overload'
+              ? 'bg-red-500/15 text-red-600 dark:text-red-300'
+              : status.level === 'high'
+                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                : status.level === 'ok'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+          }`}
+        >
+          {formatAmps(estimatedLoadAmps)}A
+          {breakerAmps ? ` / ${breakerAmps}A` : ''}
+          {status.pct !== null ? ` (${status.pct}%)` : ''}
+        </span>
+      </div>
+
+      {breakerAmps !== null && (
+        <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div
+            className={`h-full rounded-full transition-all ${
+              status.level === 'overload'
+                ? 'bg-red-500'
+                : status.level === 'high'
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-500'
+            }`}
+            style={{ width: `${Math.min(100, status.pct ?? 0)}%` }}
+          />
+          <div
+            className="absolute inset-y-0 left-[80%] w-0.5 bg-slate-500/70 dark:bg-slate-400/70"
+            title="80% continuous load threshold"
+          />
+        </div>
+      )}
+
+      {loading ? (
+        <div className="text-[11px] text-slate-400">Loading outlet accessories...</div>
+      ) : fixturesWithAccessories.length === 0 ? (
+        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+          No outlet accessories attached to fixtures on this circuit.
+        </div>
+      ) : (
+        <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+          {fixturesWithAccessories.map((fx) => (
+            <div
+              key={fx.fixture_id}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="flex items-center justify-between gap-2 font-medium">
+                <span className="truncate">
+                  {fx.fixture_name}
+                  <span className="ml-1.5 text-[10px] font-normal text-slate-500">
+                    {fx.room_name ? `${fx.room_name} · ` : ''}
+                    {fx.floor_name}
+                  </span>
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums text-amber-600 dark:text-amber-300">
+                  {formatAmps(fx.total_load_amps)}A
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {fx.accessories.map((acc) => (
+                  <span
+                    key={acc.id}
+                    className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A)
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,11 +1,14 @@
 import { apiFetch } from './client';
 import {
+  CatalogAccessoryItem,
   Fixture,
   FloorDetail,
   FloorSummary,
+  OutletAccessory,
   Room,
   UpsertFixtureInput,
   UpsertFloorInput,
+  UpsertOutletAccessoryInput,
   UpsertRoomInput,
 } from '../types/floor';
 
@@ -96,4 +99,43 @@ export function deleteFixture(id: string): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(`/api/fixtures/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
+}
+
+export function getOutletAccessoryCatalog(): Promise<CatalogAccessoryItem[]> {
+  return apiFetch<CatalogAccessoryItem[]>('/api/outlet-accessory-catalog');
+}
+
+export function createOutletAccessory(
+  fixtureId: string,
+  payload: UpsertOutletAccessoryInput
+): Promise<OutletAccessory> {
+  return apiFetch<OutletAccessory>(
+    `/api/fixtures/${encodeURIComponent(fixtureId)}/accessories`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function updateOutletAccessory(
+  id: string,
+  payload: UpsertOutletAccessoryInput
+): Promise<OutletAccessory> {
+  return apiFetch<OutletAccessory>(
+    `/api/outlet-accessories/${encodeURIComponent(id)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function deleteOutletAccessory(id: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(
+    `/api/outlet-accessories/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    }
+  );
 }

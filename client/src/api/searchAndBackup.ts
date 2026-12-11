@@ -70,6 +70,7 @@ export interface BackupImportResponse {
     floors: number;
     rooms: number;
     fixtures: number;
+    outlet_accessories?: number;
     upgrades: number;
     uploads_restored: number;
   };

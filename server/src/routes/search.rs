@@ -241,10 +241,16 @@ pub async fn search(
            OR LOWER(fx.fixture_type) LIKE ? ESCAPE '\'
            OR LOWER(fx.notes) LIKE ? ESCAPE '\'
            OR LOWER(COALESCE(r.name, '')) LIKE ? ESCAPE '\'
+           OR EXISTS (
+               SELECT 1 FROM outlet_accessories oa
+               WHERE oa.fixture_id = fx.id
+                 AND LOWER(oa.name) LIKE ? ESCAPE '\'
+           )
         ORDER BY fl.level_order ASC, fx.name ASC
         LIMIT 20
         "#,
     )
+    .bind(&pattern)
     .bind(&pattern)
     .bind(&pattern)
     .bind(&pattern)
