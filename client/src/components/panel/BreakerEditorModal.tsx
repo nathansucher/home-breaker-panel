@@ -50,25 +50,25 @@ export function BreakerEditorModal({
 }: BreakerEditorModalProps) {
   const isEdit = breaker !== null;
 
-  const [geometryMode, setGeometryMode] = useState<BreakerGeometryMode>(() =>
-    breaker
-      ? detectBreakerGeometryMode(breaker, panel)
+  const initialMode: BreakerGeometryMode = breaker
+    ? detectBreakerGeometryMode(breaker, panel)
+    : initialHalf === 'B' ||
+        panel.breakers.some((b) =>
+          b.slots.some(
+            (s) => s.slot_number === initialSlot && s.half_slot !== initialHalf
+          )
+        )
+      ? 'tandem'
       : panel.phase_layout === 'split_columns' && initialBusSection === 'upper'
         ? '2p_horizontal'
-        : '1p_full'
-  );
+        : '1p_full';
+
+  const [geometryMode, setGeometryMode] = useState<BreakerGeometryMode>(initialMode);
 
   const [slots, setSlots] = useState<SlotClaim[]>(() =>
     breaker
       ? breaker.slots
-      : defaultSlotsForMode(
-          panel,
-          panel.phase_layout === 'split_columns' && initialBusSection === 'upper'
-            ? '2p_horizontal'
-            : '1p_full',
-          initialSlot,
-          initialHalf
-        )
+      : defaultSlotsForMode(panel, initialMode, initialSlot, initialHalf)
   );
 
   const [busSection, setBusSection] = useState<BusSection>(
