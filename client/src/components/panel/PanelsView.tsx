@@ -24,14 +24,16 @@ interface PanelsViewProps {
   initialPanelId?: string | null;
   initialSelectedBreakerId?: string | null;
   initialSelectedAccessoryId?: string | null;
-  initialJumpNonce?: number;
+  jumpNonce?: number | null;
+  onJumpConsumed?: (nonce: number) => void;
 }
 
 export function PanelsView({
   initialPanelId = null,
   initialSelectedBreakerId = null,
   initialSelectedAccessoryId = null,
-  initialJumpNonce = 0,
+  jumpNonce = null,
+  onJumpConsumed,
 }: PanelsViewProps = {}) {
   const [panels, setPanels] = useState<PanelSummary[]>([]);
   const [statusFilter, setStatusFilter] = useState<'active' | 'archived'>('active');
@@ -61,6 +63,8 @@ export function PanelsView({
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
   const refreshSeqRef = useRef(0);
+  const didLoadRef = useRef(false);
+  const appliedJumpNonceRef = useRef<number | null>(null);
   const togglingIdsRef = useRef(new Set<string>());
 
   const refreshAll = useCallback(
@@ -104,17 +108,34 @@ export function PanelsView({
   );
 
   useEffect(() => {
-    setStatusFilter('active');
-    statusFilterRef.current = 'active';
-    void refreshAll(initialPanelId, 'active');
-    setHighlightedBreakerId(initialSelectedBreakerId);
-    setHighlightedAccessoryId(initialSelectedAccessoryId);
+    if (jumpNonce != null) {
+      if (appliedJumpNonceRef.current === jumpNonce) return;
+      appliedJumpNonceRef.current = jumpNonce;
+      didLoadRef.current = true;
+      setStatusFilter('active');
+      statusFilterRef.current = 'active';
+      void refreshAll(initialPanelId, 'active');
+      setHighlightedBreakerId(initialSelectedBreakerId);
+      setHighlightedAccessoryId(initialSelectedAccessoryId);
+      onJumpConsumed?.(jumpNonce);
+      return;
+    }
+
+    if (!didLoadRef.current) {
+      didLoadRef.current = true;
+      setStatusFilter('active');
+      statusFilterRef.current = 'active';
+      void refreshAll(initialPanelId, 'active');
+      setHighlightedBreakerId(initialSelectedBreakerId);
+      setHighlightedAccessoryId(initialSelectedAccessoryId);
+    }
   }, [
     refreshAll,
     initialPanelId,
     initialSelectedBreakerId,
     initialSelectedAccessoryId,
-    initialJumpNonce,
+    jumpNonce,
+    onJumpConsumed,
   ]);
 
   async function handleStatusFilterChange(nextStatus: 'active' | 'archived') {
@@ -470,7 +491,7 @@ export function PanelsView({
               onToggleBreaker={isReadOnly ? undefined : handleToggleBreaker}
               onClickEmptySlot={
                 isReadOnly
-                  ? () => {}
+                  ? undefined
                   : (slot, half, busSection) =>
                       setBreakerModalState({
                         breaker: null,

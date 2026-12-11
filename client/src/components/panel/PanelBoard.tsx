@@ -32,7 +32,7 @@ interface PanelBoardProps {
   onSelectBreaker: (breaker: Breaker) => void;
   onToggleBreaker?: (breaker: Breaker) => void;
   onHoverBreaker?: (breaker: Breaker | null) => void;
-  onClickEmptySlot: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
+  onClickEmptySlot?: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
   onJumpToPanel?: (panelId: string) => void;
 }
 
@@ -222,7 +222,7 @@ export function PanelBoard({
                 onSelectBreaker={onSelectBreaker}
                 onToggleBreaker={onToggleBreaker}
                 onHoverBreaker={onHoverBreaker}
-                onClickEmptySlot={onClickEmptySlot}
+                onClickEmptySlot={readOnly ? undefined : onClickEmptySlot}
                 onHoverLowerMain={setHoveredLowerMain}
                 onJumpToPanel={onJumpToPanel}
               />
@@ -248,7 +248,7 @@ interface SectionGridProps {
   onSelectBreaker: (breaker: Breaker) => void;
   onToggleBreaker?: (breaker: Breaker) => void;
   onHoverBreaker?: (breaker: Breaker | null) => void;
-  onClickEmptySlot: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
+  onClickEmptySlot?: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
   onHoverLowerMain: (hovering: boolean) => void;
   onJumpToPanel?: (panelId: string) => void;
 }
@@ -324,7 +324,6 @@ function SectionGrid({
             row={row}
             subStart={subStart}
             isSingleCol={isSingleCol}
-            readOnly={readOnly}
             sectionKey={sectionKey}
             claimedHalfSlots={claimedHalfSlots}
             onClickEmptySlot={onClickEmptySlot}
@@ -373,7 +372,6 @@ function RowBackdrop({
   row,
   subStart,
   isSingleCol,
-  readOnly,
   sectionKey,
   claimedHalfSlots,
   onClickEmptySlot,
@@ -382,10 +380,9 @@ function RowBackdrop({
   row: PanelRowSlots;
   subStart: number;
   isSingleCol: boolean;
-  readOnly: boolean;
   sectionKey: 'main' | 'upper' | 'lower';
   claimedHalfSlots: Map<string, Breaker>;
-  onClickEmptySlot: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
+  onClickEmptySlot?: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
 }) {
   const renderSlotNumberCell = (slotNum: number | null, colStart: number) => {
     if (slotNum === null) return null;
@@ -418,13 +415,13 @@ function RowBackdrop({
     const claimB = claimedHalfSlots.get(`${slotNum}:B`);
 
     if (!claimA && !claimB) {
-      if (readOnly) {
+      if (!onClickEmptySlot) {
         return (
           <div
             style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 2` }}
-            className="flex items-center justify-center rounded-lg border border-dashed border-slate-300/70 bg-white/30 px-2 text-[11px] text-slate-400 dark:border-slate-800 dark:bg-slate-900/30 dark:text-slate-600 min-h-[52px]"
+            className="flex items-center justify-center rounded-lg border border-dashed border-slate-300/80 bg-white/30 px-2 text-xs text-slate-400 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500 min-h-[52px]"
           >
-            Empty #{slotNum}
+            <span className="text-[11px]">Empty #{slotNum}</span>
           </div>
         );
       }
@@ -433,7 +430,7 @@ function RowBackdrop({
           type="button"
           onClick={() => onClickEmptySlot(slotNum, 'A', sectionKey)}
           style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 2` }}
-          className="group flex items-center justify-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white/50 px-2 text-xs text-slate-400 transition hover:border-amber-500/70 hover:bg-amber-500/10 hover:text-amber-500 dark:border-slate-700/80 dark:bg-slate-900/50 dark:text-slate-500 min-h-[52px]"
+          className="group flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white/50 px-2 text-xs text-slate-400 transition hover:border-amber-500/70 hover:bg-amber-500/10 hover:text-amber-500 dark:border-slate-700/80 dark:bg-slate-900/50 dark:text-slate-500 min-h-[52px]"
           title={`Add breaker at slot ${slotNum}`}
         >
           <Plus className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
@@ -445,40 +442,40 @@ function RowBackdrop({
     return (
       <>
         {!claimA &&
-          (readOnly ? (
-            <div
-              style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 1` }}
-              className="flex items-center justify-center rounded-md border border-dashed border-slate-300/70 bg-white/30 text-[10px] text-slate-400 dark:border-slate-800 dark:bg-slate-900/30 dark:text-slate-600"
-            >
-              {slotNum}A
-            </div>
-          ) : (
+          (onClickEmptySlot ? (
             <button
               type="button"
               onClick={() => onClickEmptySlot(slotNum, 'A', sectionKey)}
               style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 1` }}
-              className="flex items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-white/40 text-[10px] text-slate-400 hover:border-amber-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-900/40"
+              className="flex cursor-pointer items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-white/40 text-[10px] text-slate-400 hover:border-amber-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-900/40"
             >
               <Plus className="h-3 w-3" /> {slotNum}A
             </button>
+          ) : (
+            <div
+              style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 1` }}
+              className="flex items-center justify-center rounded-md border border-dashed border-slate-300/80 bg-white/30 text-[10px] text-slate-400 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500"
+            >
+              {slotNum}A
+            </div>
           ))}
         {!claimB &&
-          (readOnly ? (
-            <div
-              style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart + 1} / span 1` }}
-              className="flex items-center justify-center rounded-md border border-dashed border-slate-300/70 bg-white/30 text-[10px] text-slate-400 dark:border-slate-800 dark:bg-slate-900/30 dark:text-slate-600"
-            >
-              {slotNum}B
-            </div>
-          ) : (
+          (onClickEmptySlot ? (
             <button
               type="button"
               onClick={() => onClickEmptySlot(slotNum, 'B', sectionKey)}
               style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart + 1} / span 1` }}
-              className="flex items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-white/40 text-[10px] text-slate-400 hover:border-amber-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-900/40"
+              className="flex cursor-pointer items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-white/40 text-[10px] text-slate-400 hover:border-amber-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-900/40"
             >
               <Plus className="h-3 w-3" /> {slotNum}B
             </button>
+          ) : (
+            <div
+              style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart + 1} / span 1` }}
+              className="flex items-center justify-center rounded-md border border-dashed border-slate-300/80 bg-white/30 text-[10px] text-slate-400 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500"
+            >
+              {slotNum}B
+            </div>
           ))}
       </>
     );

@@ -128,6 +128,8 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     tone: 'info' | 'warning';
     text: string;
   } | null>(null);
+  const [confirmDeleteUpgrade, setConfirmDeleteUpgrade] = useState(false);
+  const [deletingUpgrade, setDeletingUpgrade] = useState(false);
 
   const detailRef = useRef<UpgradeDetail | null>(null);
   detailRef.current = detail;
@@ -234,6 +236,10 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     refreshAll();
   }, [refreshAll]);
 
+  useEffect(() => {
+    setConfirmDeleteUpgrade(false);
+  }, [detail?.id]);
+
   const persistMeta = useCallback(
     (nextChecklist: NecChecklist, nextNotes: string): Promise<boolean> => {
       const current = detailRef.current;
@@ -320,6 +326,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
     if (id === selectedId) return;
     const ok = await flushPendingChanges();
     if (!ok) return;
+    setConfirmDeleteUpgrade(false);
     pendingMetaPromiseRef.current = null;
     setAutoMapNotice(null);
     selectedIdRef.current = id;
@@ -360,12 +367,16 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   }
 
   async function handleDeleteUpgrade() {
-    if (!detail) return;
+    if (!detail || autoMapping || deletingUpgrade) return;
+    setDeletingUpgrade(true);
     try {
       await deleteUpgrade(detail.id);
+      setConfirmDeleteUpgrade(false);
       await refreshAll(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete upgrade.');
+    } finally {
+      setDeletingUpgrade(false);
     }
   }
 
@@ -406,8 +417,9 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   }
 
   async function handleAutoMap() {
-    if (!detail || isLocked || autoMapping) return;
+    if (!detail || isLocked || autoMapping || deletingUpgrade) return;
     const targetUpgradeId = detail.id;
+    setConfirmDeleteUpgrade(false);
     setAutoMapping(true);
     setError(null);
     setAutoMapNotice(null);
@@ -838,12 +850,14 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
               </button>
             ) : null}
 
-            {detail.status !== 'completed' && (
+            {detail.status !== 'completed' && !confirmDeleteUpgrade && (
               <button
                 type="button"
-                onClick={handleDeleteUpgrade}
-                className="rounded-xl border border-red-500/30 p-2 text-red-500 hover:bg-red-500/10"
+                disabled={deletingUpgrade || flushingBeforeOpen || autoMapping}
+                onClick={() => setConfirmDeleteUpgrade(true)}
+                className="rounded-xl border border-red-500/30 p-2 text-red-500 hover:bg-red-500/10 disabled:opacity-50"
                 title="Delete Upgrade Plan"
+                aria-label="Delete Upgrade Plan"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -851,6 +865,36 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
           </div>
         )}
       </div>
+
+      {confirmDeleteUpgrade && detail && detail.status !== 'completed' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-600 dark:text-red-300">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Delete upgrade plan <strong>{detail.name}</strong> and its planned target panel{' '}
+              <strong>{detail.target_panel.name}</strong>? This cannot be undone.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={deletingUpgrade || autoMapping || flushingBeforeOpen}
+              onClick={() => setConfirmDeleteUpgrade(false)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Keep Plan
+            </button>
+            <button
+              type="button"
+              disabled={deletingUpgrade || autoMapping || flushingBeforeOpen}
+              onClick={handleDeleteUpgrade}
+              className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              {deletingUpgrade ? 'Deleting...' : 'Delete Upgrade Plan'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-500">
@@ -948,7 +992,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                     {!isLocked && (
                       <button
                         type="button"
-                        disabled={autoMapping || unmappedSourceCount === 0}
+                        disabled={autoMapping || deletingUpgrade || unmappedSourceCount === 0}
                         onClick={() => void handleAutoMap()}
                         title="Match existing unmapped target breakers or clone remaining source circuits onto open target slots"
                         className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-600 hover:bg-amber-500/25 disabled:opacity-40 dark:text-amber-300"
@@ -1246,6 +1290,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
               <PanelBoard
                 panel={detail.target_panel}
                 warnings={detail.target_panel.warnings}
+                readOnly={Boolean(isLocked)}
                 onSelectBreaker={(breaker) => {
                   if (isLocked) return;
                   setTargetBreakerModal({
@@ -1255,15 +1300,18 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                     busSection: breaker.bus_section,
                   });
                 }}
-                onClickEmptySlot={(slot, half, busSection) => {
-                  if (isLocked) return;
-                  setTargetBreakerModal({
-                    breaker: null,
-                    slot,
-                    half,
-                    busSection,
-                  });
-                }}
+                onClickEmptySlot={
+                  isLocked
+                    ? undefined
+                    : (slot, half, busSection) => {
+                        setTargetBreakerModal({
+                          breaker: null,
+                          slot,
+                          half,
+                          busSection,
+                        });
+                      }
+                }
               />
 
               <AccessoriesDrawer
