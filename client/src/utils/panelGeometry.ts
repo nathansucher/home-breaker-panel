@@ -93,27 +93,45 @@ function computeVerticalRowSlots(
 ): number[] {
   const max = Math.max(1, panel.total_slots);
   const clampedAnchor = Math.max(1, Math.min(max, anchorSlot));
+
+  let sectionMin = 1;
+  let sectionMax = max;
+  if (
+    panel.bus_type === 'split_bus' &&
+    panel.split_upper_slots &&
+    panel.split_upper_slots > 0 &&
+    panel.split_upper_slots < max
+  ) {
+    if (clampedAnchor <= panel.split_upper_slots) {
+      sectionMin = 1;
+      sectionMax = panel.split_upper_slots;
+    } else {
+      sectionMin = panel.split_upper_slots + 1;
+      sectionMax = max;
+    }
+  }
+
   let step = 1;
-  let colMin = 1;
-  let colMax = max;
+  let colMin = sectionMin;
+  let colMax = sectionMax;
 
   if (panel.column_layout === 'odd_even') {
     step = 2;
     if (clampedAnchor % 2 === 1) {
-      colMin = 1;
-      colMax = max % 2 === 1 ? max : Math.max(1, max - 1);
+      colMin = sectionMin % 2 === 1 ? sectionMin : Math.min(sectionMax, sectionMin + 1);
+      colMax = sectionMax % 2 === 1 ? sectionMax : Math.max(colMin, sectionMax - 1);
     } else {
-      colMin = Math.min(2, max);
-      colMax = max % 2 === 0 ? max : Math.max(colMin, max - 1);
+      colMin = sectionMin % 2 === 0 ? sectionMin : Math.min(sectionMax, sectionMin + 1);
+      colMax = sectionMax % 2 === 0 ? sectionMax : Math.max(colMin, sectionMax - 1);
     }
   } else if (panel.column_layout === 'sequential') {
     const half = Math.ceil(max / 2);
     if (clampedAnchor <= half) {
-      colMin = 1;
-      colMax = half;
+      colMin = Math.max(1, sectionMin);
+      colMax = Math.min(half, sectionMax);
     } else {
-      colMin = half + 1;
-      colMax = max;
+      colMin = Math.max(half + 1, sectionMin);
+      colMax = Math.min(max, sectionMax);
     }
   }
 

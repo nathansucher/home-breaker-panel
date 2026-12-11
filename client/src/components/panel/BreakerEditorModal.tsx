@@ -38,7 +38,13 @@ interface BreakerEditorModalProps {
 }
 
 function recommendedWireGauge(amps: number | null, role: DeviceRole): string {
-  if (role === 'blank' || role === 'spare' || role === 'surge_protector' || !amps) {
+  if (
+    role === 'blank' ||
+    role === 'spare' ||
+    role === 'surge_protector' ||
+    !amps ||
+    amps <= 0
+  ) {
     return '';
   }
   if (amps <= 15) return '14 AWG';
@@ -52,6 +58,10 @@ function recommendedWireGauge(amps: number | null, role: DeviceRole): string {
   if (amps <= 150) return '2/0 AWG';
   if (amps <= 200) return '4/0 AWG';
   return '';
+}
+
+function isExactPresetAmp(val: string): boolean {
+  return RESIDENTIAL_AMP_PRESETS.some((p) => String(p) === val);
 }
 
 export function BreakerEditorModal({
@@ -81,20 +91,20 @@ export function BreakerEditorModal({
         ? '2p_horizontal'
         : '1p_full';
 
+  const initialSlots: SlotClaim[] = breaker
+    ? breaker.slots
+    : defaultSlotsForMode(
+        panel,
+        initialMode,
+        initialSlot,
+        initialMode === 'quad_2p' ? 'B' : initialHalf
+      );
+
   const [geometryMode, setGeometryMode] = useState<BreakerGeometryMode>(initialMode);
 
-  const [slots, setSlots] = useState<SlotClaim[]>(() =>
-    breaker
-      ? breaker.slots
-      : defaultSlotsForMode(
-          panel,
-          initialMode,
-          initialSlot,
-          initialMode === 'quad_2p' ? 'B' : initialHalf
-        )
-  );
+  const [slots, setSlots] = useState<SlotClaim[]>(initialSlots);
   const [slotInput, setSlotInput] = useState<string>(() =>
-    String(breaker ? (breaker.slots[0]?.slot_number ?? initialSlot) : initialSlot)
+    String(initialSlots[0]?.slot_number ?? initialSlot)
   );
 
   const [busSection, setBusSection] = useState<BusSection>(
@@ -165,7 +175,11 @@ export function BreakerEditorModal({
     const nextHalf = nextMode === 'quad_2p' ? 'B' : anchorHalf;
     const nextSlots = defaultSlotsForMode(panel, nextMode, anchorSlot, nextHalf);
     setSlots(nextSlots);
-    setSlotInput(String(nextSlots[0]?.slot_number ?? anchorSlot));
+    const resultingAnchor = nextSlots[0]?.slot_number ?? anchorSlot;
+    setSlotInput(String(resultingAnchor));
+    if (panel.bus_type === 'split_bus' && panel.split_upper_slots) {
+      setBusSection(resultingAnchor <= panel.split_upper_slots ? 'upper' : 'lower');
+    }
     if (nextMode === '2p_vertical' || nextMode === '2p_horizontal' || nextMode === 'quad_2p') {
       if (circuitVoltage === '120V') setCircuitVoltage('240V');
     } else if (nextMode === '1p_full' || nextMode === 'tandem') {
@@ -347,7 +361,17 @@ export function BreakerEditorModal({
                 >
                   <option value="1p_full">1-Pole (Full Slot)</option>
                   {isSplitColumns ? (
-                    <option value="2p_horizontal">2-Pole Horizontal (L+R)</option>
+                    <>
+                      <option value="2p_horizontal">2-Pole Horizontal (L+R)</option>
+                      {(geometryMode === '2p_vertical' ||
+                        (isEdit && initialMode === '2p_vertical')) && (
+                        <option value="2p_vertical">2-Pole Vertical (Legacy / Non-240V)</option>
+                      )}
+                      {(geometryMode === '3p_vertical' ||
+                        (isEdit && initialMode === '3p_vertical')) && (
+                        <option value="3p_vertical">3-Pole Vertical</option>
+                      )}
+                    </>
                   ) : (
                     <>
                       <option value="2p_vertical">2-Pole Vertical (240V)</option>
@@ -355,7 +379,9 @@ export function BreakerEditorModal({
                     </>
                   )}
                   <option value="tandem">Tandem / Twin (Half-Slot)</option>
-                  {!isSplitColumns && (
+                  {(!isSplitColumns ||
+                    geometryMode === 'quad_2p' ||
+                    (isEdit && initialMode === 'quad_2p')) && (
                     <option value="quad_2p">Quad Inner 2-Pole (1B+3A)</option>
                   )}
                 </select>
@@ -494,11 +520,7 @@ export function BreakerEditorModal({
               <div className="flex gap-1.5">
                 <select
                   value={
-                    isCustomAmp ||
-                    (amperage !== '' &&
-                      !RESIDENTIAL_AMP_PRESETS.includes(Number(amperage) as never))
-                      ? 'custom'
-                      : amperage || 'custom'
+                    isCustomAmp || !isExactPresetAmp(amperage) ? 'custom' : amperage
                   }
                   onChange={(e) => {
                     if (e.target.value === 'custom') {
@@ -529,14 +551,7 @@ export function BreakerEditorModal({
                   max={1000}
                   disabled={deviceRole === 'blank'}
                   value={amperage}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setIsCustomAmp(
-                      nextVal === '' ||
-                        !RESIDENTIAL_AMP_PRESETS.includes(Number(nextVal) as never)
-                    );
-                    handleAmperageChange(nextVal);
-                  }}
+                  onChange={(e) => handleAmperageChange(e.target.value)}
                   placeholder="Amps"
                   className="w-1/2 rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                 />
