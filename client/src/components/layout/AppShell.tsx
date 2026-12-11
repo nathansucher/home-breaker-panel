@@ -12,7 +12,6 @@ import {
   Sun,
   Zap,
 } from 'lucide-react';
-import { getHealth, HealthStatus, logout } from '../../api/auth';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import { FloorsView } from '../floorplan/FloorsView';
 import { PanelsView } from '../panel/PanelsView';
@@ -21,14 +20,17 @@ import { SplitTraceView } from '../trace/SplitTraceView';
 import { UpgradePlanner } from '../upgrades/UpgradePlanner';
 import { SearchPalette } from './SearchPalette';
 
+import { logout } from '../../api/auth';
+
 type TabKey = 'panels' | 'floors' | 'trace' | 'upgrades';
 
 interface AppShellProps {
   username: string;
+  version: string | null;
   onLoggedOut: () => void;
 }
 
-export function AppShell({ username, onLoggedOut }: AppShellProps) {
+export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('panels');
   const [panelJump, setPanelJump] = useState<{
     panelId: string;
@@ -44,17 +46,10 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showBackup, setShowBackup] = useState(false);
-  const [health, setHealth] = useState<HealthStatus | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
-
-  useEffect(() => {
-    getHealth()
-      .then(setHealth)
-      .catch(() => setHealth(null));
-  }, []);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -92,10 +87,10 @@ export function AppShell({ username, onLoggedOut }: AppShellProps) {
             </div>
             <div className="flex items-baseline gap-2">
               <span className="font-semibold tracking-tight">Home Breaker Panel</span>
-              {health && (
+              {version && (
                 <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  v{health.version}
+                  v{version}
                 </span>
               )}
             </div>

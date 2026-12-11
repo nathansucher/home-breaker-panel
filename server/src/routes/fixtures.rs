@@ -4,13 +4,14 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
+use crate::domain::validation::{validate_finite_coord, validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
-use crate::models::floor::{FixtureDto, FixtureRow, RoomRow, UpsertFixturePayload};
-use crate::routes::floors::{fetch_fixture_dto, fetch_floor_row};
+use crate::models::floor::{FixtureDto, FixtureRow, FloorRow, RoomRow, UpsertFixturePayload};
+use crate::routes::floors::fetch_fixture_dto;
 use crate::routes::rooms::{resolve_room_id, room_row_to_dto};
 use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
@@ -60,35 +61,41 @@ pub async fn create(
     Path(floor_id): Path<String>,
     Json(payload): Json<UpsertFixturePayload>,
 ) -> Result<(StatusCode, Json<FixtureDto>), AppError> {
-    let _ = fetch_floor_row(&state.pool, &floor_id).await?;
     validate_fixture_basics(&payload)?;
+
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query_as::<_, FloorRow>("SELECT * FROM floors WHERE id = ?")
+        .bind(&floor_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Floor '{floor_id}' not found")))?;
 
     let breaker_id = normalize_opt(payload.breaker_id.as_deref());
     if let Some(ref bid) = breaker_id {
-        validate_active_breaker(&state.pool, bid).await?;
+        validate_active_breaker(&mut tx, bid).await?;
     }
 
     let linked_panel_id = normalize_opt(payload.linked_panel_id.as_deref());
     if let Some(ref pid) = linked_panel_id {
-        validate_active_panel(&state.pool, pid).await?;
+        validate_active_panel(&mut tx, pid).await?;
     }
 
     let protected_by_id = normalize_opt(payload.protected_by_fixture_id.as_deref());
     if let Some(ref gfci_id) = protected_by_id {
-        validate_gfci_chain(&state.pool, None, gfci_id).await?;
+        validate_gfci_chain(&mut tx, None, gfci_id).await?;
     }
 
     let explicit_room_id = normalize_opt(payload.room_id.as_deref());
     let room_id = match explicit_room_id {
         Some(rid) => {
-            validate_room_belongs_to_floor(&state.pool, &rid, &floor_id).await?;
+            validate_room_belongs_to_floor(&mut tx, &rid, &floor_id).await?;
             Some(rid)
         }
         None if payload.auto_resolve_room.unwrap_or(true) => {
             let room_rows =
                 sqlx::query_as::<_, RoomRow>("SELECT * FROM rooms WHERE floor_id = ?")
                     .bind(&floor_id)
-                    .fetch_all(&state.pool)
+                    .fetch_all(&mut *tx)
                     .await?;
             let rooms: Vec<_> = room_rows.into_iter().map(room_row_to_dto).collect();
             resolve_room_id(&rooms, payload.x, payload.y)
@@ -121,8 +128,10 @@ pub async fn create(
     .bind(&payload.notes)
     .bind(&now)
     .bind(&now)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    tx.commit().await?;
 
     let dto = fetch_fixture_dto(&state.pool, &id).await?;
     Ok((StatusCode::CREATED, Json(dto)))
@@ -134,39 +143,40 @@ pub async fn update(
     Path(id): Path<String>,
     Json(payload): Json<UpsertFixturePayload>,
 ) -> Result<Json<FixtureDto>, AppError> {
+    validate_fixture_basics(&payload)?;
+
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
     let existing = sqlx::query_as::<_, FixtureRow>("SELECT * FROM fixtures WHERE id = ?")
         .bind(&id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Fixture '{id}' not found")))?;
 
-    validate_fixture_basics(&payload)?;
-
     let breaker_id = normalize_opt(payload.breaker_id.as_deref());
     if let Some(ref bid) = breaker_id {
-        validate_active_breaker(&state.pool, bid).await?;
+        validate_active_breaker(&mut tx, bid).await?;
     }
 
     let linked_panel_id = normalize_opt(payload.linked_panel_id.as_deref());
     if let Some(ref pid) = linked_panel_id {
-        validate_active_panel(&state.pool, pid).await?;
+        validate_active_panel(&mut tx, pid).await?;
     }
 
     let protected_by_id = normalize_opt(payload.protected_by_fixture_id.as_deref());
     if let Some(ref gfci_id) = protected_by_id {
-        validate_gfci_chain(&state.pool, Some(&id), gfci_id).await?;
+        validate_gfci_chain(&mut tx, Some(&id), gfci_id).await?;
     }
 
     let explicit_room_id = normalize_opt(payload.room_id.as_deref());
     let room_id = if payload.auto_resolve_room == Some(true) {
         let room_rows = sqlx::query_as::<_, RoomRow>("SELECT * FROM rooms WHERE floor_id = ?")
             .bind(&existing.floor_id)
-            .fetch_all(&state.pool)
+            .fetch_all(&mut *tx)
             .await?;
         let rooms: Vec<_> = room_rows.into_iter().map(room_row_to_dto).collect();
         resolve_room_id(&rooms, payload.x, payload.y)
     } else if let Some(rid) = explicit_room_id {
-        validate_room_belongs_to_floor(&state.pool, &rid, &existing.floor_id).await?;
+        validate_room_belongs_to_floor(&mut tx, &rid, &existing.floor_id).await?;
         Some(rid)
     } else {
         None
@@ -192,8 +202,10 @@ pub async fn update(
     .bind(&payload.notes)
     .bind(&now)
     .bind(&id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    tx.commit().await?;
 
     let dto = fetch_fixture_dto(&state.pool, &id).await?;
     Ok(Json(dto))
@@ -225,21 +237,23 @@ fn validate_fixture_basics(payload: &UpsertFixturePayload) -> Result<(), AppErro
     if payload.name.trim().is_empty() {
         return Err(AppError::BadRequest("Fixture name is required".to_string()));
     }
+    validate_max_len(payload.name.trim(), MAX_NAME_LEN, "Fixture name")?;
+    validate_max_len(&payload.notes, MAX_NOTES_LEN, "Notes")?;
     if !VALID_FIXTURE_TYPES.contains(&payload.fixture_type.as_str()) {
         return Err(AppError::BadRequest(format!(
             "Invalid fixture_type '{}'",
             payload.fixture_type
         )));
     }
-    if !payload.x.is_finite() || !payload.y.is_finite() {
-        return Err(AppError::BadRequest(
-            "Fixture coordinates must be finite numbers".to_string(),
-        ));
-    }
+    validate_finite_coord(payload.x, "Fixture x")?;
+    validate_finite_coord(payload.y, "Fixture y")?;
     Ok(())
 }
 
-async fn validate_active_breaker(pool: &SqlitePool, breaker_id: &str) -> Result<(), AppError> {
+async fn validate_active_breaker(
+    conn: &mut SqliteConnection,
+    breaker_id: &str,
+) -> Result<(), AppError> {
     let row = sqlx::query_as::<_, BreakerPanelStatusRow>(
         r#"
         SELECT p.status
@@ -249,7 +263,7 @@ async fn validate_active_breaker(pool: &SqlitePool, breaker_id: &str) -> Result<
         "#,
     )
     .bind(breaker_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(|| AppError::BadRequest(format!("Breaker '{breaker_id}' not found")))?;
 
@@ -262,10 +276,10 @@ async fn validate_active_breaker(pool: &SqlitePool, breaker_id: &str) -> Result<
     Ok(())
 }
 
-async fn validate_active_panel(pool: &SqlitePool, panel_id: &str) -> Result<(), AppError> {
+async fn validate_active_panel(conn: &mut SqliteConnection, panel_id: &str) -> Result<(), AppError> {
     let row = sqlx::query_as::<_, PanelStatusRow>("SELECT status FROM panels WHERE id = ?")
         .bind(panel_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| AppError::BadRequest(format!("Panel '{panel_id}' not found")))?;
 
@@ -278,13 +292,13 @@ async fn validate_active_panel(pool: &SqlitePool, panel_id: &str) -> Result<(), 
 }
 
 async fn validate_room_belongs_to_floor(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     room_id: &str,
     floor_id: &str,
 ) -> Result<(), AppError> {
     let row = sqlx::query_as::<_, RoomFloorRow>("SELECT floor_id FROM rooms WHERE id = ?")
         .bind(room_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| AppError::BadRequest(format!("Room '{room_id}' not found")))?;
 
@@ -297,7 +311,7 @@ async fn validate_room_belongs_to_floor(
 }
 
 async fn validate_gfci_chain(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     self_id: Option<&str>,
     target_gfci_id: &str,
 ) -> Result<(), AppError> {
@@ -311,7 +325,7 @@ async fn validate_gfci_chain(
         "SELECT protected_by_fixture_id FROM fixtures WHERE id = ?",
     )
     .bind(target_gfci_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(|| {
         AppError::BadRequest(format!(
@@ -338,7 +352,7 @@ async fn validate_gfci_chain(
             "SELECT protected_by_fixture_id FROM fixtures WHERE id = ?",
         )
         .bind(&next_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?
         .and_then(|r| r.protected_by_fixture_id);
     }

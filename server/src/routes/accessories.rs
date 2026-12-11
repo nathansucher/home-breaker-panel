@@ -6,6 +6,7 @@ use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
+use crate::domain::validation::{validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
 use crate::models::panel::{AccessoryDto, AccessoryRow, UpsertAccessoryPayload};
 use crate::routes::panels::fetch_panel_row;
@@ -187,6 +188,10 @@ fn validate_accessory_payload(payload: &UpsertAccessoryPayload) -> Result<(), Ap
             "Accessory name is required".to_string(),
         ));
     }
+    validate_max_len(payload.name.trim(), MAX_NAME_LEN, "Accessory name")?;
+    validate_max_len(payload.manufacturer.trim(), MAX_NAME_LEN, "Manufacturer")?;
+    validate_max_len(payload.model_number.trim(), MAX_NAME_LEN, "Model number")?;
+    validate_max_len(&payload.notes, MAX_NOTES_LEN, "Notes")?;
     if !VALID_ACCESSORY_TYPES.contains(&payload.accessory_type.as_str()) {
         return Err(AppError::BadRequest(format!(
             "Invalid accessory_type '{}'",

@@ -14,6 +14,7 @@ import {
   ElectricalWarning,
   PanelDetail,
 } from '../../types/panel';
+import { safeHexColor } from '../../utils/color';
 import {
   formatSlotSummary,
   getPanelRows,
@@ -554,7 +555,7 @@ function BreakerCard({
       {/* Left color bar */}
       <div
         className="absolute inset-y-1 left-1 w-1 rounded-full"
-        style={{ backgroundColor: breaker.color || '#64748b' }}
+        style={{ backgroundColor: safeHexColor(breaker.color, '#64748b') }}
       />
 
       <div className="ml-2 flex min-w-0 flex-1 items-center gap-2">

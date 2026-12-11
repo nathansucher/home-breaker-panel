@@ -11,6 +11,7 @@ use crate::auth::AuthSession;
 use crate::domain::slot_validation::{validate_panel_config, PanelValidationConfig};
 use crate::domain::upgrade_planner::{compute_upgrade_analysis, SourceFixtureRef};
 use crate::domain::upload_safety::cleanup_upload_if_unreferenced;
+use crate::domain::validation::{validate_checklist_json, validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
 use crate::models::panel::{AccessoryDto, AccessoryRow};
 use crate::models::upgrade::{
@@ -20,7 +21,10 @@ use crate::models::upgrade::{
     UpgradeMappingRow, UpgradeSummaryDto, UpstreamFeederSnapshot, UpsertFixtureOverridesPayload,
     UpsertMappingsPayload,
 };
-use crate::routes::panels::{fetch_panel_detail, fetch_panel_row};
+use crate::routes::panels::{
+    fetch_panel_breakers_conn, fetch_panel_detail, fetch_panel_row, fetch_panel_row_conn,
+    validate_panel_payload_bounds,
+};
 use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
 
@@ -149,6 +153,9 @@ pub async fn create(
     if payload.name.trim().is_empty() {
         return Err(AppError::BadRequest("Upgrade plan name is required".to_string()));
     }
+    validate_max_len(payload.name.trim(), MAX_NAME_LEN, "Upgrade plan name")?;
+    validate_max_len(&payload.electrician_notes, MAX_NOTES_LEN, "Electrician notes")?;
+    let checklist = normalize_and_validate_checklist(&payload.checklist_json)?;
 
     let source_panel = fetch_panel_row(&state.pool, &payload.source_panel_id).await?;
     if source_panel.status != "active" {
@@ -163,6 +170,7 @@ pub async fn create(
             "Target panel name is required".to_string(),
         ));
     }
+    validate_panel_payload_bounds(tp)?;
 
     let target_cfg = PanelValidationConfig {
         status: "planned".to_string(),
@@ -243,7 +251,7 @@ pub async fn create(
     .bind(&target_panel_id)
     .bind(normalize_opt(payload.target_date.as_deref()))
     .bind(&payload.electrician_notes)
-    .bind(normalize_checklist(&payload.checklist_json))
+    .bind(&checklist)
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
@@ -313,6 +321,9 @@ pub async fn update(
     if payload.name.trim().is_empty() {
         return Err(AppError::BadRequest("Upgrade name is required".to_string()));
     }
+    validate_max_len(payload.name.trim(), MAX_NAME_LEN, "Upgrade name")?;
+    validate_max_len(&payload.electrician_notes, MAX_NOTES_LEN, "Electrician notes")?;
+    let checklist = normalize_and_validate_checklist(&payload.checklist_json)?;
     if !matches!(payload.status.as_str(), "draft" | "ready" | "cancelled") {
         return Err(AppError::BadRequest(format!(
             "Invalid upgrade status '{}': must be 'draft', 'ready', or 'cancelled'",
@@ -333,7 +344,7 @@ pub async fn update(
     .bind(&payload.status)
     .bind(normalize_opt(payload.target_date.as_deref()))
     .bind(&payload.electrician_notes)
-    .bind(normalize_checklist(&payload.checklist_json))
+    .bind(&checklist)
     .bind(&now)
     .bind(&id)
     .execute(&state.pool)
@@ -383,6 +394,15 @@ pub async fn upsert_mappings(
     Path(id): Path<String>,
     Json(payload): Json<UpsertMappingsPayload>,
 ) -> Result<Json<UpgradeDetailDto>, AppError> {
+    if payload.mappings.len() > 500 {
+        return Err(AppError::BadRequest(
+            "Too many mappings in a single request (max 500)".to_string(),
+        ));
+    }
+    for entry in &payload.mappings {
+        validate_max_len(&entry.cutover_notes, MAX_NOTES_LEN, "Cutover notes")?;
+    }
+
     let upgrade = fetch_upgrade_row(&state.pool, &id).await?;
     if matches!(upgrade.status.as_str(), "completed" | "cancelled") {
         return Err(AppError::BadRequest(
@@ -553,6 +573,11 @@ pub async fn upsert_fixture_overrides(
     Path(id): Path<String>,
     Json(payload): Json<UpsertFixtureOverridesPayload>,
 ) -> Result<Json<UpgradeDetailDto>, AppError> {
+    if payload.overrides.len() > 2000 {
+        return Err(AppError::BadRequest(
+            "Too many fixture overrides in a single request (max 2000)".to_string(),
+        ));
+    }
     let upgrade = fetch_upgrade_row(&state.pool, &id).await?;
     if matches!(upgrade.status.as_str(), "completed" | "cancelled") {
         return Err(AppError::BadRequest(
@@ -619,7 +644,13 @@ pub async fn carry_over_accessory(
     Path(id): Path<String>,
     Json(payload): Json<CarryOverAccessoryPayload>,
 ) -> Result<(StatusCode, Json<AccessoryDto>), AppError> {
-    let upgrade = fetch_upgrade_row(&state.pool, &id).await?;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let upgrade = sqlx::query_as::<_, PanelUpgradeRow>("SELECT * FROM panel_upgrades WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Upgrade plan '{id}' not found")))?;
+
     if matches!(upgrade.status.as_str(), "completed" | "cancelled") {
         return Err(AppError::BadRequest(
             "Cannot modify a completed or cancelled upgrade".to_string(),
@@ -631,7 +662,7 @@ pub async fn carry_over_accessory(
     )
     .bind(&payload.source_accessory_id)
     .bind(&upgrade.source_panel_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| {
         AppError::BadRequest("Source accessory not found on source panel".to_string())
@@ -642,7 +673,7 @@ pub async fn carry_over_accessory(
     )
     .bind(&upgrade.target_panel_id)
     .bind(&source_acc.id)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
     if existing_clone.count > 0 {
         return Err(AppError::Conflict(
@@ -657,7 +688,7 @@ pub async fn carry_over_accessory(
         )
         .bind(bid)
         .bind(&upgrade.target_panel_id)
-        .fetch_one(&state.pool)
+        .fetch_one(&mut *tx)
         .await?
         .count;
         if count == 0 {
@@ -694,8 +725,10 @@ pub async fn carry_over_accessory(
     .bind(&source_acc.notes)
     .bind(&now)
     .bind(&now)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    tx.commit().await?;
 
     let detail = fetch_panel_detail(&state.pool, &upgrade.target_panel_id).await?;
     let dto = detail
@@ -732,16 +765,9 @@ pub async fn execute_cutover(
     let upgrade = fetch_upgrade_row(&state.pool, &id).await?;
     let detail = fetch_upgrade_detail(&state.pool, &id).await?;
 
-    let mut conn = state.pool.acquire().await?;
-    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
-
-    if let Err(err) = execute_cutover_inside_tx(&mut conn, &upgrade, &detail).await {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-        return Err(err);
-    }
-
-    sqlx::query("COMMIT").execute(&mut *conn).await?;
-    drop(conn);
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    execute_cutover_inside_tx(&mut tx, &upgrade, &detail).await?;
+    tx.commit().await?;
 
     let detail = fetch_upgrade_detail(&state.pool, &id).await?;
     Ok(Json(detail))
@@ -752,16 +778,9 @@ pub async fn revert_cutover(
     _session: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<UpgradeDetailDto>, AppError> {
-    let mut conn = state.pool.acquire().await?;
-    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
-
-    if let Err(err) = revert_cutover_inside_tx(&mut conn, &id).await {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-        return Err(err);
-    }
-
-    sqlx::query("COMMIT").execute(&mut *conn).await?;
-    drop(conn);
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    revert_cutover_inside_tx(&mut tx, &id).await?;
+    tx.commit().await?;
 
     let detail = fetch_upgrade_detail(&state.pool, &id).await?;
     Ok(Json(detail))
@@ -774,7 +793,7 @@ async fn execute_cutover_inside_tx(
 ) -> Result<(), AppError> {
     let upgrade_id = upgrade.id.as_str();
 
-    // Re-check upgrade status, panel statuses, mappings, fixtures, and overrides inside write lock
+    // Re-check upgrade status, panel statuses, breakers, mappings, fixtures, and overrides inside write lock
     let locked_row = sqlx::query_as::<_, IdStatusRow>(
         "SELECT id, status FROM panel_upgrades WHERE id = ?",
     )
@@ -783,23 +802,15 @@ async fn execute_cutover_inside_tx(
     .await?
     .ok_or_else(|| AppError::NotFound("Upgrade plan not found".to_string()))?;
 
-    let src_panel_status = sqlx::query_as::<_, IdStatusRow>("SELECT id, status FROM panels WHERE id = ?")
-        .bind(&upgrade.source_panel_id)
-        .fetch_optional(&mut *conn)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Source panel not found".to_string()))?
-        .status;
-    let tgt_panel_status = sqlx::query_as::<_, IdStatusRow>("SELECT id, status FROM panels WHERE id = ?")
-        .bind(&upgrade.target_panel_id)
-        .fetch_optional(&mut *conn)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Target panel not found".to_string()))?
-        .status;
+    let src_row = fetch_panel_row_conn(&mut *conn, &upgrade.source_panel_id).await?;
+    let tgt_row = fetch_panel_row_conn(&mut *conn, &upgrade.target_panel_id).await?;
 
     let mut locked_source_panel = detail.source_panel.clone();
-    locked_source_panel.status = src_panel_status;
+    locked_source_panel.status = src_row.status.clone();
+    locked_source_panel.breakers = fetch_panel_breakers_conn(&mut *conn, &src_row).await?;
     let mut locked_target_panel = detail.target_panel.clone();
-    locked_target_panel.status = tgt_panel_status;
+    locked_target_panel.status = tgt_row.status.clone();
+    locked_target_panel.breakers = fetch_panel_breakers_conn(&mut *conn, &tgt_row).await?;
 
     let mapping_rows = sqlx::query_as::<_, UpgradeMappingRow>(
         "SELECT * FROM upgrade_circuit_mappings WHERE upgrade_id = ? ORDER BY created_at ASC",
@@ -1071,7 +1082,26 @@ async fn revert_cutover_inside_tx(
         AppError::BadRequest("No pre-cutover snapshot recorded for this upgrade".to_string())
     })?;
     let snapshot: PreCutoverSnapshot =
-        serde_json::from_str(&snapshot_json).map_err(AppError::internal)?;
+        serde_json::from_str(&snapshot_json).map_err(|_| {
+            AppError::BadRequest("Corrupt pre-cutover snapshot".to_string())
+        })?;
+
+    if snapshot.source_panel_id != upgrade.source_panel_id
+        || snapshot.target_panel_id != upgrade.target_panel_id
+        || snapshot.source_panel_prev_status != "active"
+        || snapshot.target_panel_prev_status != "planned"
+    {
+        return Err(AppError::BadRequest(
+            "Pre-cutover snapshot does not match this upgrade plan".to_string(),
+        ));
+    }
+    for (_, prior_status) in &snapshot.cancelled_sibling_upgrade_ids {
+        if !matches!(prior_status.as_str(), "draft" | "ready") {
+            return Err(AppError::BadRequest(
+                "Pre-cutover snapshot contains invalid sibling upgrade status".to_string(),
+            ));
+        }
+    }
 
     // Prevent reverting if post-cutover live references would be left pointing at a 'planned' panel
     let snap_fixture_ids: HashSet<&str> = snapshot
@@ -1451,11 +1481,13 @@ pub async fn fetch_upgrade_detail(
     })
 }
 
-fn normalize_checklist(raw: &str) -> String {
+fn normalize_and_validate_checklist(raw: &str) -> Result<String, AppError> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    let normalized = if trimmed.is_empty() {
         "{}".to_string()
     } else {
         trimmed.to_string()
-    }
+    };
+    validate_checklist_json(&normalized)?;
+    Ok(normalized)
 }

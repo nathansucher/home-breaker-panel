@@ -6,15 +6,16 @@ use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use axum_extra::extract::cookie::CookieJar;
-use chrono::Utc;
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 use crate::auth::rate_limit::extract_client_ip;
 use crate::auth::{
     build_session_cookie, clear_session_cookie, create_session, hash_password, hash_token,
-    lookup_optional_session, prune_expired_sessions, should_set_secure_cookie, validate_password,
-    validate_username, verify_password, AuthSession, SESSION_COOKIE_NAME,
+    insert_session_in_tx, lookup_optional_session, prune_expired_sessions,
+    should_set_secure_cookie, validate_password, validate_username, verify_password, AuthSession,
+    MAX_PASSWORD_LEN, SESSION_COOKIE_NAME, SESSION_DAYS_REMEMBER, SESSION_HOURS_DEFAULT,
 };
 use crate::error::AppError;
 use crate::routes::OkResponse;
@@ -32,11 +33,17 @@ struct UserCountRow {
     count: i64,
 }
 
+#[derive(Debug, FromRow)]
+struct SessionExpiryRow {
+    expires_at: String,
+}
+
 #[derive(Serialize)]
 pub struct AuthStatusResponse {
     pub initialized: bool,
     pub authenticated: bool,
     pub username: Option<String>,
+    pub version: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +88,7 @@ pub async fn status(
             initialized: false,
             authenticated: false,
             username: None,
+            version: None,
         }));
     }
 
@@ -88,6 +96,7 @@ pub async fn status(
     Ok(Json(AuthStatusResponse {
         initialized: true,
         authenticated: session.is_some(),
+        version: session.as_ref().map(|_| env!("CARGO_PKG_VERSION")),
         username: session.map(|s| s.username),
     }))
 }
@@ -146,7 +155,11 @@ pub async fn setup(
     }
 
     let (token, max_age_secs) = create_session(&state.pool, 1, payload.remember_me).await?;
-    let secure = should_set_secure_cookie(state.config.cookie_secure, &headers);
+    let secure = should_set_secure_cookie(
+        state.config.cookie_secure,
+        &headers,
+        state.config.trust_proxy,
+    );
     let cookie_header = build_session_cookie(&token, max_age_secs, secure);
 
     let mut resp_headers = HeaderMap::new();
@@ -192,6 +205,11 @@ pub async fn login(
     .ok_or_else(|| AppError::BadRequest("Initial setup is required".to_string()))?;
 
     let valid_user = payload.username.trim() == user.username;
+    if payload.password.len() > MAX_PASSWORD_LEN {
+        return Err(AppError::Unauthorized(
+            "Invalid username or password".to_string(),
+        ));
+    }
     let valid_pass = verify_password(
         payload.password,
         user.password_hash,
@@ -206,7 +224,11 @@ pub async fn login(
     }
 
     let (token, max_age_secs) = create_session(&state.pool, user.id, payload.remember_me).await?;
-    let secure = should_set_secure_cookie(state.config.cookie_secure, &headers);
+    let secure = should_set_secure_cookie(
+        state.config.cookie_secure,
+        &headers,
+        state.config.trust_proxy,
+    );
     let cookie_header = build_session_cookie(&token, max_age_secs, secure);
 
     let mut resp_headers = HeaderMap::new();
@@ -238,7 +260,11 @@ pub async fn logout(
             .await?;
     }
 
-    let secure = should_set_secure_cookie(state.config.cookie_secure, &headers);
+    let secure = should_set_secure_cookie(
+        state.config.cookie_secure,
+        &headers,
+        state.config.trust_proxy,
+    );
     let cookie_header = clear_session_cookie(secure);
 
     let mut resp_headers = HeaderMap::new();
@@ -256,7 +282,7 @@ pub async fn change_password(
     headers: HeaderMap,
     session: AuthSession,
     Json(payload): Json<ChangePasswordRequest>,
-) -> Result<Json<OkResponse>, AppError> {
+) -> Result<impl IntoResponse, AppError> {
     let ip = extract_client_ip(
         &headers,
         extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0),
@@ -269,6 +295,12 @@ pub async fn change_password(
         return Err(AppError::TooManyRequests(format!(
             "Too many password change attempts. Try again in {retry_after} seconds."
         )));
+    }
+
+    if payload.current_password.len() > MAX_PASSWORD_LEN {
+        return Err(AppError::Unauthorized(
+            "Current password is incorrect".to_string(),
+        ));
     }
 
     let user = sqlx::query_as::<_, AuthUserRow>(
@@ -293,24 +325,61 @@ pub async fn change_password(
 
     validate_password(&payload.new_password)?;
     let new_hash = hash_password(payload.new_password, state.hash_semaphore.clone()).await?;
-    let now = Utc::now().to_rfc3339();
+    let now = Utc::now();
+    let now_str = now.to_rfc3339();
 
     let mut tx = state.pool.begin().await?;
+
+    let prev_duration = sqlx::query_as::<_, SessionExpiryRow>(
+        "SELECT expires_at FROM auth_sessions WHERE token_hash = ?",
+    )
+    .bind(&session.token_hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .and_then(|row| DateTime::parse_from_rfc3339(&row.expires_at).ok())
+    .map(|dt| {
+        let rem = dt.with_timezone(&Utc) - now;
+        let min_dur = ChronoDuration::hours(SESSION_HOURS_DEFAULT);
+        let max_dur = ChronoDuration::days(SESSION_DAYS_REMEMBER);
+        if rem < min_dur {
+            min_dur
+        } else if rem > max_dur {
+            max_dur
+        } else {
+            rem
+        }
+    })
+    .unwrap_or_else(|| ChronoDuration::hours(SESSION_HOURS_DEFAULT));
+
     sqlx::query("UPDATE auth_user SET password_hash = ?, updated_at = ? WHERE id = ?")
         .bind(&new_hash)
-        .bind(&now)
+        .bind(&now_str)
         .bind(session.user_id)
         .execute(&mut *tx)
         .await?;
 
-    // Invalidate all other active sessions for security while keeping the current session active.
-    sqlx::query("DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?")
+    // Rotate the caller's session token and revoke all active sessions for security.
+    sqlx::query("DELETE FROM auth_sessions WHERE user_id = ?")
         .bind(session.user_id)
-        .bind(&session.token_hash)
         .execute(&mut *tx)
         .await?;
+
+    let (new_token, max_age_secs) =
+        insert_session_in_tx(&mut tx, session.user_id, prev_duration).await?;
 
     tx.commit().await?;
 
-    Ok(Json(OkResponse { ok: true }))
+    let secure = should_set_secure_cookie(
+        state.config.cookie_secure,
+        &headers,
+        state.config.trust_proxy,
+    );
+    let cookie_header = build_session_cookie(&new_token, max_age_secs, secure);
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        SET_COOKIE,
+        HeaderValue::from_str(&cookie_header).map_err(AppError::internal)?,
+    );
+
+    Ok((StatusCode::OK, resp_headers, Json(OkResponse { ok: true })))
 }

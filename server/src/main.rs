@@ -1,5 +1,6 @@
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,18 +24,17 @@ async fn main() -> ExitCode {
 
     if args.get(1).map(String::as_str) == Some("--healthcheck") {
         let config = Config::from_env();
-        return run_healthcheck(config.port);
+        return run_healthcheck(&config.host, config.port);
     }
 
     if args.get(1).map(String::as_str) == Some("reset-password") {
-        if args.len() != 4 {
-            eprintln!("Usage: home-breaker-panel reset-password <username> <new_password>");
-            return ExitCode::from(2);
-        }
         let config = Config::from_env();
-        return match run_reset_password(&config, &args[2], &args[3]).await {
+        return match handle_reset_password_cli(&config, &args[2..]).await {
             Ok(()) => {
-                println!("Password updated and existing sessions cleared.");
+                println!(
+                    "Password updated and existing sessions cleared ({}).",
+                    config.db_path().display()
+                );
                 ExitCode::SUCCESS
             }
             Err(err) => {
@@ -51,7 +51,7 @@ async fn main() -> ExitCode {
         )
         .init();
 
-    let config = Config::from_env();
+    let mut config = Config::from_env();
 
     if let Err(err) = tokio::fs::create_dir_all(config.uploads_dir()).await {
         tracing::error!(error = %err, dir = %config.uploads_dir().display(), "Failed to create data directory");
@@ -66,18 +66,18 @@ async fn main() -> ExitCode {
         }
     };
 
-    let state = AppState::new(pool, config.clone());
+    harden_data_permissions(&config);
 
-    if let Err(err) = seed_initial_user_if_configured(
-        &state.pool,
-        &state.config,
-        state.hash_semaphore.clone(),
-    )
-    .await
-    {
+    let hash_semaphore = Arc::new(Semaphore::new(4));
+    if let Err(err) = seed_initial_user_if_configured(&pool, &config, hash_semaphore.clone()).await {
         tracing::error!(error = %err, "Failed to seed initial user");
         return ExitCode::FAILURE;
     }
+    // Remove initial plaintext seed credentials from runtime config once startup seeding completes.
+    config.clear_seed_credentials();
+
+    let mut state = AppState::new(pool, config.clone());
+    state.hash_semaphore = hash_semaphore;
 
     match prune_expired_sessions(&state.pool).await {
         Ok(removed) if removed > 0 => {
@@ -120,8 +120,13 @@ async fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run_healthcheck(port: u16) -> ExitCode {
-    let addr: SocketAddr = match format!("127.0.0.1:{port}").parse() {
+fn run_healthcheck(host: &str, port: u16) -> ExitCode {
+    let connect_host = match host.trim() {
+        "" | "0.0.0.0" => "127.0.0.1",
+        "::" | "[::]" => "[::1]",
+        other => other,
+    };
+    let addr: SocketAddr = match format!("{connect_host}:{port}").parse() {
         Ok(a) => a,
         Err(_) => return ExitCode::FAILURE,
     };
@@ -133,7 +138,7 @@ fn run_healthcheck(port: u16) -> ExitCode {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
 
     let req = format!(
-        "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        "GET /api/health HTTP/1.1\r\nHost: {connect_host}:{port}\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(req.as_bytes()).is_err() {
         return ExitCode::FAILURE;
@@ -149,6 +154,82 @@ fn run_healthcheck(port: u16) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+fn harden_data_permissions(config: &Config) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for dir in [&config.data_dir, &config.uploads_dir()] {
+            if let Err(err) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            {
+                tracing::warn!(error = %err, path = %dir.display(), "Failed setting 0700 directory permissions");
+            }
+        }
+        let db = config.db_path();
+        for suffix in ["", "-wal", "-shm"] {
+            let p = Path::new(&format!("{}{}", db.display(), suffix)).to_path_buf();
+            if p.exists()
+                && let Err(err) =
+                    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))
+            {
+                tracing::warn!(error = %err, path = %p.display(), "Failed setting 0600 file permissions");
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = config;
+}
+
+async fn handle_reset_password_cli(config: &Config, args: &[String]) -> Result<(), String> {
+    let mut create_if_missing = false;
+    let mut password_stdin = false;
+    let mut positional: Vec<&str> = Vec::new();
+
+    for arg in args {
+        match arg.as_str() {
+            "--create" => create_if_missing = true,
+            "--password-stdin" => password_stdin = true,
+            _ => positional.push(arg.as_str()),
+        }
+    }
+
+    if positional.is_empty() || positional.len() > 2 || (password_stdin && positional.len() != 1) {
+        return Err(
+            "Usage: home-breaker-panel reset-password <username> [--password-stdin] [--create]"
+                .to_string(),
+        );
+    }
+
+    let raw_username = positional[0];
+    let raw_password = if let Some(arg_pw) = positional.get(1) {
+        eprintln!(
+            "Warning: passing passwords as CLI arguments exposes them in process listings; prefer --password-stdin."
+        );
+        (*arg_pw).to_string()
+    } else {
+        if !password_stdin {
+            eprint!("Enter new password: ");
+            let _ = std::io::stderr().flush();
+        }
+        let mut line = String::new();
+        std::io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .map_err(|e| format!("read password from stdin: {e}"))?;
+        line.trim_end_matches(&['\r', '\n'][..]).to_string()
+    };
+
+    if !create_if_missing && !config.db_path().exists() {
+        return Err(format!(
+            "Database not found at '{}' (set DATA_DIR or pass --create)",
+            config.db_path().display()
+        ));
+    }
+
+    run_reset_password(config, raw_username, &raw_password).await?;
+    harden_data_permissions(config);
+    Ok(())
 }
 
 async fn run_reset_password(

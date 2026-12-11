@@ -9,19 +9,29 @@ pub mod routes;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::DefaultBodyLimit;
-use axum::middleware;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY,
+    X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+};
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::Router;
 use sqlx::SqlitePool;
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex, Semaphore};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::auth::csrf::csrf_middleware;
 use crate::auth::rate_limit::RateLimiter;
+use crate::auth::{should_set_secure_cookie, AuthSession};
 use crate::config::Config;
+use crate::error::AppError;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -29,6 +39,7 @@ pub struct AppState {
     pub config: Config,
     pub rate_limiter: Arc<RateLimiter>,
     pub hash_semaphore: Arc<Semaphore>,
+    pub backup_lock: Arc<Mutex<()>>,
 }
 
 impl AppState {
@@ -47,17 +58,82 @@ impl AppState {
             config,
             rate_limiter: Arc::new(RateLimiter::new(max_attempts, window)),
             hash_semaphore: Arc::new(Semaphore::new(4)),
+            backup_lock: Arc::new(Mutex::new(())),
         }
     }
 }
 
+async fn require_auth_middleware(_session: AuthSession, req: Request, next: Next) -> Response {
+    next.run(req).await
+}
+
+async fn security_headers_middleware(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
+    let secure_transport = should_set_secure_cookie(
+        state.config.cookie_secure,
+        req.headers(),
+        state.config.trust_proxy,
+    );
+
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+
+    headers
+        .entry(X_CONTENT_TYPE_OPTIONS)
+        .or_insert_with(|| HeaderValue::from_static("nosniff"));
+    headers
+        .entry(X_FRAME_OPTIONS)
+        .or_insert_with(|| HeaderValue::from_static("DENY"));
+    headers
+        .entry(REFERRER_POLICY)
+        .or_insert_with(|| HeaderValue::from_static("no-referrer"));
+    headers
+        .entry("permissions-policy")
+        .or_insert_with(|| {
+            HeaderValue::from_static(
+                "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+            )
+        });
+    headers.entry(CONTENT_SECURITY_POLICY).or_insert_with(|| {
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        )
+    });
+
+    if is_api {
+        headers
+            .entry(CACHE_CONTROL)
+            .or_insert_with(|| HeaderValue::from_static("no-store"));
+    }
+
+    if secure_transport {
+        headers.entry(STRICT_TRANSPORT_SECURITY).or_insert_with(|| {
+            HeaderValue::from_static("max-age=31536000; includeSubDomains")
+        });
+    }
+
+    resp
+}
+
 pub fn build_router(state: AppState) -> Router {
-    let api_router = Router::new()
-        .route("/health", get(routes::health::health))
-        .route("/auth/status", get(routes::auth::status))
+    let public_auth_write = Router::new()
         .route("/auth/setup", post(routes::auth::setup))
         .route("/auth/login", post(routes::auth::login))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(RequestBodyLimitLayer::new(16 * 1024));
+
+    let public_routes = Router::new()
+        .route("/health", get(routes::health::health))
+        .route("/auth/status", get(routes::auth::status))
         .route("/auth/logout", post(routes::auth::logout))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(RequestBodyLimitLayer::new(64 * 1024));
+
+    let protected_standard = Router::new()
         .route("/auth/password", post(routes::auth::change_password))
         .route(
             "/panels",
@@ -69,10 +145,7 @@ pub fn build_router(state: AppState) -> Router {
                 .put(routes::panels::update)
                 .delete(routes::panels::delete),
         )
-        .route(
-            "/panels/{id}/photo",
-            post(routes::panels::upload_photo).delete(routes::panels::delete_photo),
-        )
+        .route("/panels/{id}/photo", axum::routing::delete(routes::panels::delete_photo))
         .route("/panels/{id}/breakers", post(routes::breakers::create))
         .route(
             "/breakers/{id}",
@@ -98,7 +171,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/floors/{id}/background",
-            post(routes::floors::upload_background).delete(routes::floors::delete_background),
+            axum::routing::delete(routes::floors::delete_background),
         )
         .route("/floors/{id}/rooms", post(routes::rooms::create))
         .route(
@@ -112,7 +185,6 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/search", get(routes::search::search))
         .route("/backup/export", get(routes::backup::export))
-        .route("/backup/import", post(routes::backup::import))
         .route(
             "/upgrades",
             get(routes::upgrades::list).post(routes::upgrades::create),
@@ -152,14 +224,45 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::upgrades::revert_cutover),
         )
         .route("/uploads/{filename}", get(routes::uploads::serve))
-        .layer(middleware::from_fn(csrf_middleware));
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_auth_middleware,
+        ))
+        .layer(DefaultBodyLimit::max(1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(1024 * 1024));
 
-    let mut router = Router::new()
-        .nest("/api", api_router)
+    let protected_image_uploads = Router::new()
+        .route("/panels/{id}/photo", post(routes::panels::upload_photo))
+        .route(
+            "/floors/{id}/background",
+            post(routes::floors::upload_background),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_auth_middleware,
+        ))
+        .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024));
+
+    let protected_backup_import = Router::new()
+        .route("/backup/import", post(routes::backup::import))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_auth_middleware,
+        ))
         .layer(DefaultBodyLimit::max(50 * 1024 * 1024))
-        .layer(RequestBodyLimitLayer::new(50 * 1024 * 1024))
-        .layer(TraceLayer::new_for_http())
-        .with_state(state.clone());
+        .layer(RequestBodyLimitLayer::new(50 * 1024 * 1024));
+
+    let api_router = Router::new()
+        .merge(public_auth_write)
+        .merge(public_routes)
+        .merge(protected_standard)
+        .merge(protected_image_uploads)
+        .merge(protected_backup_import)
+        .fallback(|| async { AppError::NotFound("API endpoint not found".to_string()) })
+        .layer(middleware::from_fn_with_state(state.clone(), csrf_middleware));
+
+    let mut router = Router::new().nest("/api", api_router);
 
     let static_dir = &state.config.static_dir;
     if static_dir.is_dir() {
@@ -169,4 +272,14 @@ pub fn build_router(state: AppState) -> Router {
     }
 
     router
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_headers_middleware,
+        ))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(30),
+        ))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
 }

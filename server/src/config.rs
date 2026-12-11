@@ -18,7 +18,7 @@ impl CookieSecureMode {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     pub host: String,
     pub port: u16,
@@ -28,6 +28,24 @@ pub struct Config {
     pub trust_proxy: bool,
     pub app_username: Option<String>,
     pub app_password: Option<String>,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("data_dir", &self.data_dir)
+            .field("static_dir", &self.static_dir)
+            .field("cookie_secure", &self.cookie_secure)
+            .field("trust_proxy", &self.trust_proxy)
+            .field("app_username", &self.app_username)
+            .field(
+                "app_password",
+                &self.app_password.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 impl Config {
@@ -51,9 +69,18 @@ impl Config {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let app_password = env::var("APP_PASSWORD")
+        let app_password_file = env::var("APP_PASSWORD_FILE")
             .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|s| s.trim_end_matches(&['\r', '\n'][..]).to_string())
             .filter(|s| !s.is_empty());
+        let app_password = app_password_file.or_else(|| {
+            env::var("APP_PASSWORD")
+                .ok()
+                .filter(|s| !s.is_empty())
+        });
 
         Self {
             host,
@@ -65,6 +92,12 @@ impl Config {
             app_username,
             app_password,
         }
+    }
+
+    /// Removes initial seed credentials from runtime config once startup seeding completes.
+    pub fn clear_seed_credentials(&mut self) {
+        self.app_username = None;
+        self.app_password = None;
     }
 
     pub fn db_path(&self) -> PathBuf {

@@ -391,7 +391,7 @@ async fn auth_lifecycle_csrf_and_session_invalidation() {
     assert_eq!(resp_b.status(), StatusCode::OK);
     let session_b = extract_cookie_pair(&resp_b);
 
-    // 9. Change password on sessionA -> keeps sessionA valid, invalidates sessionB
+    // 9. Change password on sessionA -> rotates sessionA cookie, invalidates old sessionA and sessionB
     let resp = app
         .clone()
         .oneshot(
@@ -413,13 +413,30 @@ async fn auth_lifecycle_csrf_and_session_invalidation() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+    let rotated_session_a = extract_cookie_pair(&resp);
+    assert_ne!(rotated_session_a, session_a);
+
+    let old_status_a = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/auth/status")
+                    .header(header::COOKIE, &session_a)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(old_status_a["authenticated"], false);
 
     let status_a = body_json(
         app.clone()
             .oneshot(
                 Request::builder()
                     .uri("/api/auth/status")
-                    .header(header::COOKIE, &session_a)
+                    .header(header::COOKIE, &rotated_session_a)
                     .body(Body::empty())
                     .unwrap(),
             )

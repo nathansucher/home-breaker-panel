@@ -5,6 +5,10 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
+use crate::domain::validation::{
+    validate_finite_coord, validate_hex_color, validate_max_len, MAX_COORD_ABS, MAX_NAME_LEN,
+    MAX_NOTES_LEN, MAX_POINTS_COUNT,
+};
 use crate::error::AppError;
 use crate::models::floor::{Point2D, RoomDto, RoomRow, UpsertRoomPayload};
 use crate::routes::floors::fetch_floor_row;
@@ -18,6 +22,7 @@ pub async fn create(
     Json(payload): Json<UpsertRoomPayload>,
 ) -> Result<(StatusCode, Json<RoomDto>), AppError> {
     let _ = fetch_floor_row(&state.pool, &floor_id).await?;
+    let valid_color = validate_hex_color(&payload.color)?;
     let (x, y, width, height, points_json) = normalize_room_geometry(&payload)?;
 
     let id = Uuid::new_v4().to_string();
@@ -40,7 +45,7 @@ pub async fn create(
     .bind(width)
     .bind(height)
     .bind(&points_json)
-    .bind(payload.color.trim())
+    .bind(&valid_color)
     .bind(&payload.notes)
     .bind(&now)
     .bind(&now)
@@ -61,16 +66,17 @@ pub async fn update(
     Path(id): Path<String>,
     Json(payload): Json<UpsertRoomPayload>,
 ) -> Result<Json<RoomDto>, AppError> {
-    let existing = sqlx::query_as::<_, RoomRow>("SELECT * FROM rooms WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("Room '{id}' not found")))?;
-
+    let valid_color = validate_hex_color(&payload.color)?;
     let (x, y, width, height, points_json) = normalize_room_geometry(&payload)?;
     let now = Utc::now().to_rfc3339();
 
-    let mut tx = state.pool.begin().await?;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+
+    let existing = sqlx::query_as::<_, RoomRow>("SELECT * FROM rooms WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Room '{id}' not found")))?;
 
     sqlx::query(
         r#"
@@ -86,7 +92,7 @@ pub async fn update(
     .bind(width)
     .bind(height)
     .bind(&points_json)
-    .bind(payload.color.trim())
+    .bind(&valid_color)
     .bind(&payload.notes)
     .bind(&now)
     .bind(&id)
@@ -147,6 +153,8 @@ fn normalize_room_geometry(
     if payload.name.trim().is_empty() {
         return Err(AppError::BadRequest("Room name is required".to_string()));
     }
+    validate_max_len(payload.name.trim(), MAX_NAME_LEN, "Room name")?;
+    validate_max_len(&payload.notes, MAX_NOTES_LEN, "Notes")?;
 
     if let Some(points) = &payload.points {
         if points.len() < 3 {
@@ -154,16 +162,18 @@ fn normalize_room_geometry(
                 "Polygon rooms require at least 3 points".to_string(),
             ));
         }
+        if points.len() > MAX_POINTS_COUNT {
+            return Err(AppError::BadRequest(format!(
+                "Polygon rooms can have at most {MAX_POINTS_COUNT} points"
+            )));
+        }
         let mut min_x = f64::INFINITY;
         let mut min_y = f64::INFINITY;
         let mut max_x = f64::NEG_INFINITY;
         let mut max_y = f64::NEG_INFINITY;
         for pt in points {
-            if !pt.x.is_finite() || !pt.y.is_finite() {
-                return Err(AppError::BadRequest(
-                    "Polygon coordinates must be finite numbers".to_string(),
-                ));
-            }
+            validate_finite_coord(pt.x, "Polygon x")?;
+            validate_finite_coord(pt.y, "Polygon y")?;
             min_x = min_x.min(pt.x);
             min_y = min_y.min(pt.y);
             max_x = max_x.max(pt.x);
@@ -171,21 +181,29 @@ fn normalize_room_geometry(
         }
         let width = max_x - min_x;
         let height = max_y - min_y;
-        if width <= 0.0 || height <= 0.0 {
+        if !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.0
+            || height <= 0.0
+            || width > MAX_COORD_ABS
+            || height > MAX_COORD_ABS
+        {
             return Err(AppError::BadRequest(
-                "Polygon room must have positive width and height".to_string(),
+                "Polygon room must have finite positive width and height".to_string(),
             ));
         }
         let json_str = serde_json::to_string(points).map_err(AppError::internal)?;
         return Ok((min_x, min_y, width, height, Some(json_str)));
     }
 
-    if !payload.x.is_finite()
-        || !payload.y.is_finite()
-        || !payload.width.is_finite()
+    validate_finite_coord(payload.x, "Room x")?;
+    validate_finite_coord(payload.y, "Room y")?;
+    if !payload.width.is_finite()
         || !payload.height.is_finite()
         || payload.width <= 0.0
         || payload.height <= 0.0
+        || payload.width > MAX_COORD_ABS
+        || payload.height > MAX_COORD_ABS
     {
         return Err(AppError::BadRequest(
             "Room dimensions must have positive finite width and height".to_string(),

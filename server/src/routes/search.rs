@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 use crate::auth::AuthSession;
+use crate::domain::validation::escape_like;
 use crate::error::AppError;
 use crate::AppState;
 
@@ -128,8 +129,14 @@ pub async fn search(
             fixtures: Vec::new(),
         }));
     }
+    if trimmed.len() > 200 {
+        return Err(AppError::BadRequest(
+            "Search query must be at most 200 characters".to_string(),
+        ));
+    }
 
-    let pattern = format!("%{trimmed}%");
+    let escaped = escape_like(&trimmed);
+    let pattern = format!("%{escaped}%");
 
     let panels = sqlx::query_as::<_, SearchPanelHit>(
         r#"
@@ -137,11 +144,11 @@ pub async fn search(
         FROM panels
         WHERE status = 'active'
           AND (
-              LOWER(name) LIKE ?
-              OR LOWER(location) LIKE ?
-              OR LOWER(manufacturer) LIKE ?
-              OR LOWER(model_number) LIKE ?
-              OR LOWER(notes) LIKE ?
+              LOWER(name) LIKE ? ESCAPE '\'
+              OR LOWER(location) LIKE ? ESCAPE '\'
+              OR LOWER(manufacturer) LIKE ? ESCAPE '\'
+              OR LOWER(model_number) LIKE ? ESCAPE '\'
+              OR LOWER(notes) LIKE ? ESCAPE '\'
           )
         ORDER BY sort_order ASC, name ASC
         LIMIT 20
@@ -163,11 +170,11 @@ pub async fn search(
         JOIN panels p ON p.id = b.panel_id
         WHERE p.status = 'active'
           AND (
-              LOWER(b.label) LIKE ?
-              OR LOWER(b.category) LIKE ?
-              OR LOWER(b.notes) LIKE ?
-              OR LOWER(COALESCE(b.wire_gauge, '')) LIKE ?
-              OR LOWER(COALESCE(b.handle_tie_group, '')) LIKE ?
+              LOWER(b.label) LIKE ? ESCAPE '\'
+              OR LOWER(b.category) LIKE ? ESCAPE '\'
+              OR LOWER(b.notes) LIKE ? ESCAPE '\'
+              OR LOWER(COALESCE(b.wire_gauge, '')) LIKE ? ESCAPE '\'
+              OR LOWER(COALESCE(b.handle_tie_group, '')) LIKE ? ESCAPE '\'
           )
         ORDER BY p.sort_order ASC, b.label ASC
         LIMIT 20
@@ -189,10 +196,10 @@ pub async fn search(
         JOIN panels p ON p.id = a.panel_id
         WHERE p.status = 'active'
           AND (
-              LOWER(a.name) LIKE ?
-              OR LOWER(a.manufacturer) LIKE ?
-              OR LOWER(a.model_number) LIKE ?
-              OR LOWER(a.notes) LIKE ?
+              LOWER(a.name) LIKE ? ESCAPE '\'
+              OR LOWER(a.manufacturer) LIKE ? ESCAPE '\'
+              OR LOWER(a.model_number) LIKE ? ESCAPE '\'
+              OR LOWER(a.notes) LIKE ? ESCAPE '\'
           )
         ORDER BY a.name ASC
         LIMIT 20
@@ -210,7 +217,7 @@ pub async fn search(
         SELECT r.id, r.floor_id, f.name AS floor_name, r.name
         FROM rooms r
         JOIN floors f ON f.id = r.floor_id
-        WHERE LOWER(r.name) LIKE ? OR LOWER(r.notes) LIKE ?
+        WHERE LOWER(r.name) LIKE ? ESCAPE '\' OR LOWER(r.notes) LIKE ? ESCAPE '\'
         ORDER BY f.level_order ASC, r.name ASC
         LIMIT 20
         "#,
@@ -230,10 +237,10 @@ pub async fn search(
         LEFT JOIN rooms r ON r.id = fx.room_id
         LEFT JOIN breakers b ON b.id = fx.breaker_id
         LEFT JOIN panels p ON p.id = b.panel_id
-        WHERE LOWER(fx.name) LIKE ?
-           OR LOWER(fx.fixture_type) LIKE ?
-           OR LOWER(fx.notes) LIKE ?
-           OR LOWER(COALESCE(r.name, '')) LIKE ?
+        WHERE LOWER(fx.name) LIKE ? ESCAPE '\'
+           OR LOWER(fx.fixture_type) LIKE ? ESCAPE '\'
+           OR LOWER(fx.notes) LIKE ? ESCAPE '\'
+           OR LOWER(COALESCE(r.name, '')) LIKE ? ESCAPE '\'
         ORDER BY fl.level_order ASC, fx.name ASC
         LIMIT 20
         "#,
@@ -245,12 +252,16 @@ pub async fn search(
     .fetch_all(&state.pool)
     .await?;
 
-    // Build slot summaries for matched breakers and fixtures
-    let slot_rows = sqlx::query_as::<_, SlotRow>(
-        "SELECT breaker_id, slot_number, half_slot FROM breaker_slots ORDER BY slot_number ASC, half_slot ASC",
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    // Build slot summaries only when there are breaker or fixture hits
+    let slot_rows = if breaker_rows.is_empty() && fixture_rows.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as::<_, SlotRow>(
+            "SELECT breaker_id, slot_number, half_slot FROM breaker_slots ORDER BY slot_number ASC, half_slot ASC",
+        )
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let mut slot_map: HashMap<String, BTreeMap<i64, Vec<String>>> = HashMap::new();
     for s in slot_rows {

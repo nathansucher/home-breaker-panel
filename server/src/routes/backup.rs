@@ -10,6 +10,7 @@ use axum::Json;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection};
+use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -18,14 +19,25 @@ use crate::domain::slot_validation::{
     validate_breaker_placement, validate_panel_config, BreakerPlacementInput,
     PanelValidationConfig, SlotClaim,
 };
-use crate::domain::upload_safety::{detect_image_magic, sanitize_filename, MAX_UPLOAD_BYTES};
+use crate::domain::upload_safety::{
+    detect_image_magic, ensure_not_symlink, sanitize_filename, validate_image_filename_extension,
+    write_bytes_safely, MAX_UPLOAD_BYTES,
+};
+use crate::domain::validation::{
+    validate_checklist_json, validate_finite_coord, validate_hex_color, validate_max_len,
+    MAX_COORD_ABS, MAX_MAIN_AMPERAGE, MAX_NAME_LEN, MAX_NOTES_LEN, MAX_POINTS_COUNT,
+};
 use crate::error::AppError;
+use crate::models::floor::Point2D;
+use crate::models::upgrade::PreCutoverSnapshot;
 use crate::routes::extract_multipart_file;
 use crate::AppState;
 
 pub const BACKUP_SCHEMA_VERSION: u32 = 1;
 const MAX_BACKUP_JSON_BYTES: usize = 10 * 1024 * 1024;
+const MAX_BACKUP_IMPORT_BYTES: usize = 50 * 1024 * 1024;
 const MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES: usize = 100 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 1_000;
 
 #[derive(Debug, Deserialize)]
 pub struct ExportQuery {
@@ -237,68 +249,62 @@ pub async fn export(
         )));
     }
 
-    let mut conn = state.pool.acquire().await?;
-    sqlx::query("BEGIN DEFERRED").execute(&mut *conn).await?;
+    let mut tx = state.pool.begin_with("BEGIN DEFERRED").await?;
 
-    let doc_res: Result<BackupDocument, sqlx::Error> = async {
-        Ok(BackupDocument {
-            schema_version: BACKUP_SCHEMA_VERSION,
-            exported_at: Utc::now().to_rfc3339(),
-            panels: sqlx::query_as::<_, BackupPanel>(
-                "SELECT * FROM panels ORDER BY sort_order ASC, created_at ASC",
-            )
-            .fetch_all(&mut *conn)
+    let doc = BackupDocument {
+        schema_version: BACKUP_SCHEMA_VERSION,
+        exported_at: Utc::now().to_rfc3339(),
+        panels: sqlx::query_as::<_, BackupPanel>(
+            "SELECT * FROM panels ORDER BY sort_order ASC, created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        breakers: sqlx::query_as::<_, BackupBreaker>(
+            "SELECT * FROM breakers ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        breaker_slots: sqlx::query_as::<_, BackupBreakerSlot>(
+            "SELECT * FROM breaker_slots ORDER BY panel_id ASC, slot_number ASC, half_slot ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        panel_accessories: sqlx::query_as::<_, BackupAccessory>(
+            "SELECT * FROM panel_accessories ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        floors: sqlx::query_as::<_, BackupFloor>(
+            "SELECT * FROM floors ORDER BY level_order ASC, created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        rooms: sqlx::query_as::<_, BackupRoom>("SELECT * FROM rooms ORDER BY created_at ASC")
+            .fetch_all(&mut *tx)
             .await?,
-            breakers: sqlx::query_as::<_, BackupBreaker>(
-                "SELECT * FROM breakers ORDER BY created_at ASC",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
-            breaker_slots: sqlx::query_as::<_, BackupBreakerSlot>(
-                "SELECT * FROM breaker_slots ORDER BY panel_id ASC, slot_number ASC, half_slot ASC",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
-            panel_accessories: sqlx::query_as::<_, BackupAccessory>(
-                "SELECT * FROM panel_accessories ORDER BY created_at ASC",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
-            floors: sqlx::query_as::<_, BackupFloor>(
-                "SELECT * FROM floors ORDER BY level_order ASC, created_at ASC",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
-            rooms: sqlx::query_as::<_, BackupRoom>("SELECT * FROM rooms ORDER BY created_at ASC")
-                .fetch_all(&mut *conn)
-                .await?,
-            fixtures: sqlx::query_as::<_, BackupFixture>(
-                "SELECT * FROM fixtures ORDER BY created_at ASC",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
-            panel_upgrades: sqlx::query_as::<_, BackupPanelUpgrade>(
-                "SELECT * FROM panel_upgrades ORDER BY created_at ASC",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
-            upgrade_circuit_mappings: sqlx::query_as::<_, BackupUpgradeMapping>(
-                "SELECT * FROM upgrade_circuit_mappings ORDER BY created_at ASC",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
-            upgrade_fixture_overrides: sqlx::query_as::<_, BackupUpgradeFixtureOverride>(
-                "SELECT * FROM upgrade_fixture_overrides",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
-        })
-    }
-    .await;
+        fixtures: sqlx::query_as::<_, BackupFixture>(
+            "SELECT * FROM fixtures ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        panel_upgrades: sqlx::query_as::<_, BackupPanelUpgrade>(
+            "SELECT * FROM panel_upgrades ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        upgrade_circuit_mappings: sqlx::query_as::<_, BackupUpgradeMapping>(
+            "SELECT * FROM upgrade_circuit_mappings ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        upgrade_fixture_overrides: sqlx::query_as::<_, BackupUpgradeFixtureOverride>(
+            "SELECT * FROM upgrade_fixture_overrides",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+    };
 
-    let _ = sqlx::query("COMMIT").execute(&mut *conn).await;
-    drop(conn);
-    let doc = doc_res?;
+    tx.commit().await?;
 
     let json_bytes = serde_json::to_vec_pretty(&doc).map_err(AppError::internal)?;
 
@@ -319,43 +325,51 @@ pub async fn export(
     }
 
     // Collect unique referenced upload filenames
-    let mut filenames: HashSet<String> = HashSet::new();
+    let mut filenames: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     for p in &doc.panels {
-        if let Some(ref f) = p.photo_path {
-            filenames.insert(f.clone());
+        if let Some(ref f) = p.photo_path
+            && let Ok(safe) = sanitize_filename(f)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
         }
     }
     for f in &doc.floors {
-        if let Some(ref bg) = f.background_image {
-            filenames.insert(bg.clone());
+        if let Some(ref bg) = f.background_image
+            && let Ok(safe) = sanitize_filename(bg)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
         }
     }
 
-    let mut upload_blobs: Vec<(String, Vec<u8>)> = Vec::new();
-    for fname in filenames {
-        if let Ok(safe) = sanitize_filename(&fname) {
-            let path = state.config.uploads_dir().join(safe);
-            if let Ok(bytes) = tokio::fs::read(&path).await {
-                upload_blobs.push((safe.to_string(), bytes));
+    let uploads_dir = state.config.uploads_dir();
+    let archive_bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
+        let cursor = Cursor::new(Vec::new());
+        let mut zip = ZipWriter::new(cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        zip.start_file("backup.json", opts)
+            .map_err(AppError::internal)?;
+        zip.write_all(&json_bytes).map_err(AppError::internal)?;
+
+        for name in filenames {
+            let path = uploads_dir.join(&name);
+            if let Ok(meta) = std::fs::symlink_metadata(&path)
+                && !meta.file_type().is_symlink()
+                && let Ok(mut file) = std::fs::File::open(&path)
+            {
+                zip.start_file(format!("uploads/{name}"), opts)
+                    .map_err(AppError::internal)?;
+                std::io::copy(&mut file, &mut zip).map_err(AppError::internal)?;
             }
         }
-    }
 
-    let cursor = Cursor::new(Vec::new());
-    let mut zip = ZipWriter::new(cursor);
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-    zip.start_file("backup.json", opts)
-        .map_err(AppError::internal)?;
-    zip.write_all(&json_bytes).map_err(AppError::internal)?;
-
-    for (name, bytes) in upload_blobs {
-        zip.start_file(format!("uploads/{name}"), opts)
-            .map_err(AppError::internal)?;
-        zip.write_all(&bytes).map_err(AppError::internal)?;
-    }
-
-    let archive_bytes = zip.finish().map_err(AppError::internal)?.into_inner();
+        Ok(zip.finish().map_err(AppError::internal)?.into_inner())
+    })
+    .await
+    .map_err(AppError::internal)??;
 
     let mut resp = Response::builder()
         .status(StatusCode::OK)
@@ -382,52 +396,92 @@ pub async fn import(
         .unwrap_or("");
 
     let raw_bytes: Vec<u8> = if ct.starts_with("multipart/form-data") {
-        extract_multipart_file(multipart, "file").await?
+        extract_multipart_file(multipart, "file", MAX_BACKUP_IMPORT_BYTES).await?
     } else {
         return Err(AppError::BadRequest(
             "Upload backup as multipart/form-data with field 'file'".to_string(),
         ));
     };
 
-    let (doc, upload_files) = parse_and_validate_backup_bytes(&raw_bytes)?;
-    validate_backup_domain(&doc)?;
+    let (doc, upload_files) = tokio::task::spawn_blocking(move || {
+        let parsed = parse_and_validate_backup_bytes(&raw_bytes)?;
+        validate_backup_domain(&parsed.0)?;
+        Ok::<_, AppError>(parsed)
+    })
+    .await
+    .map_err(AppError::internal)??;
 
-    let mut conn = state.pool.acquire().await?;
-    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+    let _guard = state.backup_lock.lock().await;
 
-    if let Err(err) = apply_backup_inside_tx(&mut conn, &doc).await {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-        return Err(err);
-    }
-
-    sqlx::query("COMMIT").execute(&mut *conn).await?;
-    drop(conn);
-
-    // Sync uploads directory on disk
-    let uploads_dir = state.config.uploads_dir();
-    tokio::fs::create_dir_all(&uploads_dir)
-        .await
-        .map_err(AppError::internal)?;
-
-    let mut restored_names: HashSet<String> = HashSet::new();
-    for (fname, bytes) in &upload_files {
-        let dest = uploads_dir.join(fname);
-        tokio::fs::write(&dest, bytes)
-            .await
-            .map_err(AppError::internal)?;
-        restored_names.insert(fname.clone());
-    }
-
-    // Also keep any existing referenced files if JSON-only import was used
+    // Collect referenced filenames so unreferenced uploads from ZIPs are not persisted
+    let mut referenced_names: HashSet<String> = HashSet::new();
     for p in &doc.panels {
         if let Some(ref f) = p.photo_path {
-            restored_names.insert(f.clone());
+            referenced_names.insert(f.clone());
         }
     }
     for f in &doc.floors {
         if let Some(ref bg) = f.background_image {
-            restored_names.insert(bg.clone());
+            referenced_names.insert(bg.clone());
         }
+    }
+    let filtered_uploads: Vec<(String, Vec<u8>)> = upload_files
+        .into_iter()
+        .filter(|(fname, _)| referenced_names.contains(fname))
+        .collect();
+
+    let uploads_dir = state.config.uploads_dir();
+    tokio::fs::create_dir_all(&uploads_dir)
+        .await
+        .map_err(AppError::internal)?;
+    ensure_not_symlink(&uploads_dir).await?;
+
+    // Stage uploads on disk BEFORE committing DB changes so I/O failures leave DB untouched
+    let mut staged_files: Vec<(std::path::PathBuf, std::path::PathBuf, String)> = Vec::new();
+    for (fname, bytes) in &filtered_uploads {
+        let dest = uploads_dir.join(fname);
+        ensure_not_symlink(&dest).await?;
+        let tmp_path = uploads_dir.join(format!(".tmp-restore-{}", Uuid::new_v4()));
+        if let Err(err) = write_bytes_safely(&tmp_path, bytes).await {
+            for (staged, _, _) in &staged_files {
+                let _ = tokio::fs::remove_file(staged).await;
+            }
+            return Err(err);
+        }
+        staged_files.push((tmp_path, dest, fname.clone()));
+    }
+
+    let mut tx = match state.pool.begin_with("BEGIN IMMEDIATE").await {
+        Ok(tx) => tx,
+        Err(err) => {
+            for (staged, _, _) in &staged_files {
+                let _ = tokio::fs::remove_file(staged).await;
+            }
+            return Err(err.into());
+        }
+    };
+
+    if let Err(err) = apply_backup_inside_tx(&mut tx, &doc).await {
+        for (staged, _, _) in &staged_files {
+            let _ = tokio::fs::remove_file(staged).await;
+        }
+        return Err(err);
+    }
+
+    if let Err(err) = tx.commit().await {
+        for (staged, _, _) in &staged_files {
+            let _ = tokio::fs::remove_file(staged).await;
+        }
+        return Err(err.into());
+    }
+
+    let mut restored_names: HashSet<String> = referenced_names;
+    for (staged, dest, fname) in staged_files {
+        if let Err(err) = tokio::fs::rename(&staged, &dest).await {
+            tracing::warn!(error = %err, file = %fname, "Failed finalizing staged upload");
+            let _ = tokio::fs::remove_file(&staged).await;
+        }
+        restored_names.insert(fname);
     }
 
     if let Ok(mut rd) = tokio::fs::read_dir(&uploads_dir).await {
@@ -450,7 +504,7 @@ pub async fn import(
             rooms: doc.rooms.len(),
             fixtures: doc.fixtures.len(),
             upgrades: doc.panel_upgrades.len(),
-            uploads_restored: upload_files.len(),
+            uploads_restored: filtered_uploads.len(),
         },
     }))
 }
@@ -467,8 +521,15 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
         let mut archive = ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| AppError::BadRequest(format!("Invalid ZIP archive: {e}")))?;
 
+        if archive.len() > MAX_ZIP_ENTRIES {
+            return Err(AppError::BadRequest(format!(
+                "ZIP archive exceeds maximum entry count ({MAX_ZIP_ENTRIES})"
+            )));
+        }
+
         let mut backup_json: Option<Vec<u8>> = None;
         let mut uploads: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut seen_upload_names: HashSet<String> = HashSet::new();
         let mut total_uncompressed: usize = 0;
 
         for i in 0..archive.len() {
@@ -484,9 +545,19 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
                 .into_owned();
 
             let (is_json, upload_safe_name, max_entry_bytes) = if entry_name == "backup.json" {
+                if backup_json.is_some() {
+                    return Err(AppError::BadRequest(
+                        "ZIP archive contains duplicate 'backup.json' entries".to_string(),
+                    ));
+                }
                 (true, None, MAX_BACKUP_JSON_BYTES)
             } else if let Some(raw_fname) = entry_name.strip_prefix("uploads/") {
                 let safe = sanitize_filename(raw_fname)?.to_string();
+                if !seen_upload_names.insert(safe.clone()) {
+                    return Err(AppError::BadRequest(format!(
+                        "ZIP archive contains duplicate upload entry '{safe}'"
+                    )));
+                }
                 (false, Some(safe), MAX_UPLOAD_BYTES)
             } else {
                 continue;
@@ -513,7 +584,8 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
             if is_json {
                 backup_json = Some(buf);
             } else if let Some(safe) = upload_safe_name {
-                detect_image_magic(&buf)?;
+                let detected = detect_image_magic(&buf)?;
+                validate_image_filename_extension(&safe, detected)?;
                 uploads.push((safe, buf));
             }
         }
@@ -525,10 +597,33 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
             .map_err(|e| AppError::BadRequest(format!("Invalid backup.json: {e}")))?;
         Ok((doc, uploads))
     } else {
+        if bytes.len() > MAX_BACKUP_JSON_BYTES {
+            return Err(AppError::BadRequest(format!(
+                "JSON backup exceeds maximum size of {} MB",
+                MAX_BACKUP_JSON_BYTES / (1024 * 1024)
+            )));
+        }
         let doc: BackupDocument = serde_json::from_slice(bytes)
             .map_err(|e| AppError::BadRequest(format!("Invalid JSON backup: {e}")))?;
         Ok((doc, Vec::new()))
     }
+}
+
+fn validate_backup_image_ref(name: &str, field: &str) -> Result<(), AppError> {
+    let safe = sanitize_filename(name).map_err(|_| {
+        AppError::BadRequest(format!("Backup contains invalid {field} filename"))
+    })?;
+    let ext = std::path::Path::new(safe)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        return Err(AppError::BadRequest(format!(
+            "Backup {field} must use a .png, .jpg, .jpeg, or .webp extension"
+        )));
+    }
+    Ok(())
 }
 
 fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
@@ -541,6 +636,27 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
 
     let mut panel_cfgs: HashMap<&str, PanelValidationConfig> = HashMap::new();
     for p in &doc.panels {
+        if panel_cfgs.contains_key(p.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate panel ID '{}' in backup",
+                p.id
+            )));
+        }
+        validate_max_len(p.name.trim(), MAX_NAME_LEN, "Panel name")?;
+        validate_max_len(p.location.trim(), MAX_NAME_LEN, "Panel location")?;
+        validate_max_len(&p.notes, MAX_NOTES_LEN, "Panel notes")?;
+        if let Some(amps) = p.main_amperage
+            && !(1..=MAX_MAIN_AMPERAGE).contains(&amps)
+        {
+            return Err(AppError::BadRequest(format!(
+                "Panel '{}' has invalid main_amperage",
+                p.id
+            )));
+        }
+        if let Some(ref photo) = p.photo_path {
+            validate_backup_image_ref(photo, "photo_path")?;
+        }
+
         let cfg = PanelValidationConfig {
             status: p.status.clone(),
             panel_role: p.panel_role.clone(),
@@ -555,11 +671,18 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         panel_cfgs.insert(p.id.as_str(), cfg);
     }
 
-    let breaker_panel_ids: HashMap<&str, &str> = doc
-        .breakers
-        .iter()
-        .map(|b| (b.id.as_str(), b.panel_id.as_str()))
-        .collect();
+    let mut breaker_panel_ids: HashMap<&str, &str> = HashMap::new();
+    for b in &doc.breakers {
+        if breaker_panel_ids.insert(b.id.as_str(), b.panel_id.as_str()).is_some() {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate breaker ID '{}' in backup",
+                b.id
+            )));
+        }
+        validate_max_len(b.label.trim(), MAX_NAME_LEN, "Breaker label")?;
+        validate_max_len(&b.notes, MAX_NOTES_LEN, "Breaker notes")?;
+        validate_hex_color(&b.color)?;
+    }
 
     let mut slots_by_breaker: HashMap<&str, Vec<SlotClaim>> = HashMap::new();
     for s in &doc.breaker_slots {
@@ -594,9 +717,21 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
             )));
         };
         if let Some(ref tid) = b.target_panel_id {
-            if !panel_cfgs.contains_key(tid.as_str()) {
+            let Some(tcfg) = panel_cfgs.get(tid.as_str()) else {
                 return Err(AppError::BadRequest(format!(
                     "Breaker '{}' references missing target panel '{}'",
+                    b.id, tid
+                )));
+            };
+            if tcfg.status == "archived" {
+                return Err(AppError::BadRequest(format!(
+                    "Breaker '{}' targets archived panel '{}'",
+                    b.id, tid
+                )));
+            }
+            if cfg.status == "active" && tcfg.status != "active" {
+                return Err(AppError::BadRequest(format!(
+                    "Active panel breaker '{}' targets non-active panel '{}'",
                     b.id, tid
                 )));
             }
@@ -647,7 +782,116 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         }
     }
 
-    // Validate fixtures: active panel links and acyclic GFCI chains
+    // Validate accessories
+    let mut seen_acc_ids: HashSet<&str> = HashSet::new();
+    for a in &doc.panel_accessories {
+        if !seen_acc_ids.insert(a.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate accessory ID '{}' in backup",
+                a.id
+            )));
+        }
+        if !panel_cfgs.contains_key(a.panel_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Accessory '{}' references missing panel '{}'",
+                a.id, a.panel_id
+            )));
+        }
+        if let Some(ref bid) = a.breaker_id {
+            let Some(&owner_pid) = breaker_panel_ids.get(bid.as_str()) else {
+                return Err(AppError::BadRequest(format!(
+                    "Accessory '{}' references missing breaker '{}'",
+                    a.id, bid
+                )));
+            };
+            if owner_pid != a.panel_id {
+                return Err(AppError::BadRequest(format!(
+                    "Accessory '{}' links to breaker '{}' on a different panel",
+                    a.id, bid
+                )));
+            }
+        }
+        validate_max_len(a.name.trim(), MAX_NAME_LEN, "Accessory name")?;
+        validate_max_len(&a.notes, MAX_NOTES_LEN, "Accessory notes")?;
+    }
+
+    // Validate floors & rooms
+    let mut floor_ids: HashSet<&str> = HashSet::new();
+    for f in &doc.floors {
+        if !floor_ids.insert(f.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate floor ID '{}' in backup",
+                f.id
+            )));
+        }
+        validate_max_len(f.name.trim(), MAX_NAME_LEN, "Floor name")?;
+        if !(200..=6000).contains(&f.canvas_width) || !(200..=6000).contains(&f.canvas_height) {
+            return Err(AppError::BadRequest(format!(
+                "Floor '{}' has out-of-range canvas dimensions",
+                f.id
+            )));
+        }
+        if !f.background_opacity.is_finite() || !(0.0..=1.0).contains(&f.background_opacity) {
+            return Err(AppError::BadRequest(format!(
+                "Floor '{}' has invalid background_opacity",
+                f.id
+            )));
+        }
+        if let Some(ref bg) = f.background_image {
+            validate_backup_image_ref(bg, "background_image")?;
+        }
+    }
+
+    let mut room_floors: HashMap<&str, &str> = HashMap::new();
+    for r in &doc.rooms {
+        if room_floors.insert(r.id.as_str(), r.floor_id.as_str()).is_some() {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate room ID '{}' in backup",
+                r.id
+            )));
+        }
+        if !floor_ids.contains(r.floor_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Room '{}' references missing floor '{}'",
+                r.id, r.floor_id
+            )));
+        }
+        validate_max_len(r.name.trim(), MAX_NAME_LEN, "Room name")?;
+        validate_max_len(&r.notes, MAX_NOTES_LEN, "Room notes")?;
+        validate_hex_color(&r.color)?;
+        validate_finite_coord(r.x, "Room x")?;
+        validate_finite_coord(r.y, "Room y")?;
+        if !r.width.is_finite()
+            || !r.height.is_finite()
+            || r.width <= 0.0
+            || r.height <= 0.0
+            || r.width > MAX_COORD_ABS
+            || r.height > MAX_COORD_ABS
+        {
+            return Err(AppError::BadRequest(format!(
+                "Room '{}' has invalid dimensions",
+                r.id
+            )));
+        }
+        if let Some(ref pj) = r.points_json {
+            let pts: Vec<Point2D> = serde_json::from_str(pj).map_err(|_| {
+                AppError::BadRequest(format!("Room '{}' has invalid points_json", r.id))
+            })?;
+            if !(3..=MAX_POINTS_COUNT).contains(&pts.len()) {
+                return Err(AppError::BadRequest(format!(
+                    "Room '{}' polygon points count out of range",
+                    r.id
+                )));
+            }
+            for pt in &pts {
+                validate_finite_coord(pt.x, "Polygon x")?;
+                validate_finite_coord(pt.y, "Polygon y")?;
+            }
+        }
+    }
+
+    // Validate fixtures: active panel links, room-floor match, and acyclic GFCI chains
+    let mut seen_fixture_ids: HashSet<&str> = HashSet::new();
     let gfci_parent: HashMap<&str, Option<&str>> = doc
         .fixtures
         .iter()
@@ -655,6 +899,37 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         .collect();
 
     for fx in &doc.fixtures {
+        if !seen_fixture_ids.insert(fx.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate fixture ID '{}' in backup",
+                fx.id
+            )));
+        }
+        if !floor_ids.contains(fx.floor_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Fixture '{}' references missing floor '{}'",
+                fx.id, fx.floor_id
+            )));
+        }
+        if let Some(ref rid) = fx.room_id {
+            let Some(&r_floor) = room_floors.get(rid.as_str()) else {
+                return Err(AppError::BadRequest(format!(
+                    "Fixture '{}' references missing room '{}'",
+                    fx.id, rid
+                )));
+            };
+            if r_floor != fx.floor_id {
+                return Err(AppError::BadRequest(format!(
+                    "Fixture '{}' references room '{}' on a different floor",
+                    fx.id, rid
+                )));
+            }
+        }
+        validate_max_len(fx.name.trim(), MAX_NAME_LEN, "Fixture name")?;
+        validate_max_len(&fx.notes, MAX_NOTES_LEN, "Fixture notes")?;
+        validate_finite_coord(fx.x, "Fixture x")?;
+        validate_finite_coord(fx.y, "Fixture y")?;
+
         if let Some(ref bid) = fx.breaker_id {
             let Some(&pid) = breaker_panel_ids.get(bid.as_str()) else {
                 return Err(AppError::BadRequest(format!(
@@ -696,7 +971,56 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         }
     }
 
+    // Validate upgrades and pre-cutover snapshots
+    let mut seen_upgrade_ids: HashSet<&str> = HashSet::new();
+    for u in &doc.panel_upgrades {
+        if !seen_upgrade_ids.insert(u.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate upgrade ID '{}' in backup",
+                u.id
+            )));
+        }
+        if !panel_cfgs.contains_key(u.source_panel_id.as_str())
+            || !panel_cfgs.contains_key(u.target_panel_id.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "Upgrade '{}' references missing source or target panel",
+                u.id
+            )));
+        }
+        validate_max_len(u.name.trim(), MAX_NAME_LEN, "Upgrade name")?;
+        validate_max_len(&u.electrician_notes, MAX_NOTES_LEN, "Electrician notes")?;
+        validate_checklist_json(&u.checklist_json)?;
+        if let Some(ref snap_json) = u.pre_cutover_snapshot_json {
+            let snap: PreCutoverSnapshot = serde_json::from_str(snap_json).map_err(|_| {
+                AppError::BadRequest(format!(
+                    "Upgrade '{}' contains invalid pre_cutover_snapshot_json",
+                    u.id
+                ))
+            })?;
+            if snap.source_panel_id != u.source_panel_id
+                || snap.target_panel_id != u.target_panel_id
+                || snap.source_panel_prev_status != "active"
+                || snap.target_panel_prev_status != "planned"
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Upgrade '{}' snapshot does not match its source/target panels",
+                    u.id
+                )));
+            }
+        }
+    }
+
     Ok(())
+}
+
+fn map_backup_db_err(context: &str, err: sqlx::Error) -> AppError {
+    tracing::warn!(error = %err, context, "Backup import database error");
+    if let sqlx::Error::Database(_) = &err {
+        AppError::BadRequest(format!("{context} violates backup data constraints"))
+    } else {
+        AppError::Internal(Box::new(err))
+    }
 }
 
 async fn apply_backup_inside_tx(
@@ -755,7 +1079,7 @@ async fn apply_backup_inside_tx(
         .bind(&p.updated_at)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid panel row '{}': {e}", p.id)))?;
+        .map_err(|e| map_backup_db_err("Panel row", e))?;
     }
 
     // 2. Breakers & breaker_slots
@@ -794,7 +1118,7 @@ async fn apply_backup_inside_tx(
         .bind(&b.updated_at)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid breaker row '{}': {e}", b.id)))?;
+        .map_err(|e| map_backup_db_err("Breaker row", e))?;
     }
 
     for s in &doc.breaker_slots {
@@ -807,7 +1131,7 @@ async fn apply_backup_inside_tx(
         .bind(&s.half_slot)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid breaker_slot row: {e}")))?;
+        .map_err(|e| map_backup_db_err("Breaker slot row", e))?;
     }
 
     // 3. Accessories (two-pass for self-referential source_accessory_id)
@@ -837,7 +1161,7 @@ async fn apply_backup_inside_tx(
         .bind(&a.updated_at)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid accessory row '{}': {e}", a.id)))?;
+        .map_err(|e| map_backup_db_err("Accessory row", e))?;
     }
     for a in &doc.panel_accessories {
         if let Some(ref src) = a.source_accessory_id {
@@ -846,7 +1170,7 @@ async fn apply_backup_inside_tx(
                 .bind(&a.id)
                 .execute(&mut *conn)
                 .await
-                .map_err(|e| AppError::BadRequest(format!("Invalid source_accessory_id: {e}")))?;
+                .map_err(|e| map_backup_db_err("Accessory source reference", e))?;
         }
     }
 
@@ -872,7 +1196,7 @@ async fn apply_backup_inside_tx(
         .bind(&f.updated_at)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid floor row '{}': {e}", f.id)))?;
+        .map_err(|e| map_backup_db_err("Floor row", e))?;
     }
 
     for r in &doc.rooms {
@@ -899,7 +1223,7 @@ async fn apply_backup_inside_tx(
         .bind(&r.updated_at)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid room row '{}': {e}", r.id)))?;
+        .map_err(|e| map_backup_db_err("Room row", e))?;
     }
 
     for fx in &doc.fixtures {
@@ -926,7 +1250,7 @@ async fn apply_backup_inside_tx(
         .bind(&fx.updated_at)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid fixture row '{}': {e}", fx.id)))?;
+        .map_err(|e| map_backup_db_err("Fixture row", e))?;
     }
     for fx in &doc.fixtures {
         if let Some(ref prot) = fx.protected_by_fixture_id {
@@ -935,9 +1259,7 @@ async fn apply_backup_inside_tx(
                 .bind(&fx.id)
                 .execute(&mut *conn)
                 .await
-                .map_err(|e| {
-                    AppError::BadRequest(format!("Invalid protected_by_fixture_id: {e}"))
-                })?;
+                .map_err(|e| map_backup_db_err("Fixture GFCI reference", e))?;
         }
     }
 
@@ -967,7 +1289,7 @@ async fn apply_backup_inside_tx(
         .bind(&u.updated_at)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid upgrade row '{}': {e}", u.id)))?;
+        .map_err(|e| map_backup_db_err("Upgrade row", e))?;
     }
 
     for m in &doc.upgrade_circuit_mappings {
@@ -989,7 +1311,7 @@ async fn apply_backup_inside_tx(
         .bind(&m.created_at)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid mapping row '{}': {e}", m.id)))?;
+        .map_err(|e| map_backup_db_err("Upgrade mapping row", e))?;
     }
 
     for o in &doc.upgrade_fixture_overrides {
@@ -1001,7 +1323,7 @@ async fn apply_backup_inside_tx(
         .bind(&o.target_breaker_id)
         .execute(&mut *conn)
         .await
-        .map_err(|e| AppError::BadRequest(format!("Invalid fixture override row: {e}")))?;
+        .map_err(|e| map_backup_db_err("Fixture override row", e))?;
     }
 
     Ok(())

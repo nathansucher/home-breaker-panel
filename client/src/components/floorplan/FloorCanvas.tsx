@@ -6,6 +6,7 @@ import {
   Point2D,
   Room,
 } from '../../types/floor';
+import { safeHexColor } from '../../utils/color';
 import { polygonBounds, snapToGrid } from '../../utils/floorGeometry';
 
 export type FloorToolMode = 'select' | 'draw_room' | 'draw_polygon' | 'place_pin';
@@ -380,7 +381,7 @@ export function FloorCanvas({
                 {activePoints ? (
                   <polygon
                     points={activePoints.map((p) => `${p.x},${p.y}`).join(' ')}
-                    fill={room.color || '#334155'}
+                    fill={safeHexColor(room.color, '#334155')}
                     fillOpacity={0.32}
                     stroke={isSelected ? '#fbbf24' : '#94a3b8'}
                     strokeWidth={isSelected ? 3 : 2}
@@ -415,7 +416,7 @@ export function FloorCanvas({
                     width={drawW}
                     height={drawH}
                     rx={4}
-                    fill={room.color || '#334155'}
+                    fill={safeHexColor(room.color, '#334155')}
                     fillOpacity={0.32}
                     stroke={isSelected ? '#fbbf24' : '#94a3b8'}
                     strokeWidth={isSelected ? 3 : 2}
@@ -583,7 +584,9 @@ export function FloorCanvas({
 
             const meta = FIXTURE_TYPE_META[fix.fixture_type] ?? FIXTURE_TYPE_META.other;
             const pinColor =
-              colorByCircuit && fix.breaker_color ? fix.breaker_color : meta.color;
+              colorByCircuit && fix.breaker_color
+                ? safeHexColor(fix.breaker_color, meta.color)
+                : meta.color;
             const isSelected = fix.id === selectedFixtureId;
             const isHighlighted =
               (highlightedBreakerId && fix.breaker_id === highlightedBreakerId) ||
@@ -653,7 +656,7 @@ export function FloorCanvas({
                       width={22}
                       height={14}
                       rx={4}
-                      fill={fix.breaker_color || '#1e293b'}
+                      fill={safeHexColor(fix.breaker_color, '#1e293b')}
                       stroke="#0f172a"
                       strokeWidth={1}
                     />

@@ -2,13 +2,13 @@ import { apiFetch } from './client';
 
 export interface HealthStatus {
   status: string;
-  version: string;
 }
 
 export interface AuthStatus {
   initialized: boolean;
   authenticated: boolean;
   username: string | null;
+  version: string | null;
 }
 
 export interface AuthUserResponse {

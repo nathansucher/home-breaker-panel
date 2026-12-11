@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
 use serde::Deserialize;
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
@@ -13,7 +13,10 @@ use crate::domain::slot_validation::{
     compute_panel_warnings, slot_phase_leg, validate_panel_config, validate_panel_resize,
     BreakerPlacementInput, PanelValidationConfig, SlotClaim,
 };
-use crate::domain::upload_safety::{cleanup_upload_if_unreferenced, save_validated_image};
+use crate::domain::upload_safety::{
+    cleanup_upload_if_unreferenced, save_validated_image, MAX_UPLOAD_BYTES,
+};
+use crate::domain::validation::{validate_max_len, MAX_MAIN_AMPERAGE, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
 use crate::models::panel::{
     AccessoryDto, AccessoryRow, BreakerDto, BreakerRow, BreakerSlotRow, FeederLinkDto,
@@ -186,6 +189,7 @@ pub async fn create(
     if name.is_empty() {
         return Err(AppError::BadRequest("Panel name is required".to_string()));
     }
+    validate_panel_payload_bounds(&payload)?;
 
     let cfg = PanelValidationConfig {
         status: "active".to_string(),
@@ -259,23 +263,26 @@ pub async fn update(
     Path(id): Path<String>,
     Json(payload): Json<UpsertPanelPayload>,
 ) -> Result<Json<PanelDetailDto>, AppError> {
-    let existing_panel = fetch_panel_row(&state.pool, &id).await?;
-    if existing_panel.status == "archived" {
-        return Err(AppError::BadRequest(
-            "Archived panels are read-only".to_string(),
-        ));
-    }
-
     let name = payload.name.trim();
     if name.is_empty() {
         return Err(AppError::BadRequest("Panel name is required".to_string()));
     }
+    validate_panel_payload_bounds(&payload)?;
 
     let split_upper = if payload.bus_type == "split_bus" {
         payload.split_upper_slots
     } else {
         None
     };
+
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+
+    let existing_panel = fetch_panel_row_conn(&mut tx, &id).await?;
+    if existing_panel.status == "archived" {
+        return Err(AppError::BadRequest(
+            "Archived panels are read-only".to_string(),
+        ));
+    }
 
     let new_cfg = PanelValidationConfig {
         status: existing_panel.status.clone(),
@@ -288,7 +295,7 @@ pub async fn update(
         split_upper_slots: split_upper,
     };
 
-    let existing_breakers = fetch_panel_breakers(&state.pool, &existing_panel).await?;
+    let existing_breakers = fetch_panel_breakers_conn(&mut tx, &existing_panel).await?;
     let placement_inputs: Vec<BreakerPlacementInput> = existing_breakers
         .iter()
         .map(BreakerDto::to_placement_input)
@@ -296,7 +303,6 @@ pub async fn update(
     validate_panel_resize(&new_cfg, &placement_inputs)?;
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = state.pool.begin().await?;
 
     sqlx::query(
         r#"
@@ -395,6 +401,7 @@ pub async fn upload_photo(
     Path(id): Path<String>,
     multipart: Multipart,
 ) -> Result<Json<PanelDetailDto>, AppError> {
+    let _guard = state.backup_lock.lock().await;
     let panel = fetch_panel_row(&state.pool, &id).await?;
     if panel.status == "archived" {
         return Err(AppError::BadRequest(
@@ -402,16 +409,28 @@ pub async fn upload_photo(
         ));
     }
 
-    let bytes = extract_multipart_file(multipart, "file").await?;
+    let bytes = extract_multipart_file(multipart, "file", MAX_UPLOAD_BYTES).await?;
     let filename = save_validated_image(&state.config.uploads_dir(), &bytes).await?;
     let now = Utc::now().to_rfc3339();
 
-    sqlx::query("UPDATE panels SET photo_path = ?, updated_at = ? WHERE id = ?")
+    let res = sqlx::query("UPDATE panels SET photo_path = ?, updated_at = ? WHERE id = ?")
         .bind(&filename)
         .bind(&now)
         .bind(&id)
         .execute(&state.pool)
-        .await?;
+        .await;
+
+    match res {
+        Ok(done) if done.rows_affected() > 0 => {}
+        Ok(_) => {
+            let _ = tokio::fs::remove_file(state.config.uploads_dir().join(&filename)).await;
+            return Err(AppError::NotFound(format!("Panel '{id}' not found")));
+        }
+        Err(err) => {
+            let _ = tokio::fs::remove_file(state.config.uploads_dir().join(&filename)).await;
+            return Err(err.into());
+        }
+    }
 
     if let Some(old_photo) = panel.photo_path {
         cleanup_upload_if_unreferenced(&state.pool, &state.config.uploads_dir(), &old_photo).await;
@@ -426,6 +445,7 @@ pub async fn delete_photo(
     _session: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<PanelDetailDto>, AppError> {
+    let _guard = state.backup_lock.lock().await;
     let panel = fetch_panel_row(&state.pool, &id).await?;
     if panel.status == "archived" {
         return Err(AppError::BadRequest(
@@ -448,10 +468,35 @@ pub async fn delete_photo(
     Ok(Json(detail))
 }
 
+pub fn validate_panel_payload_bounds(payload: &UpsertPanelPayload) -> Result<(), AppError> {
+    validate_max_len(payload.name.trim(), MAX_NAME_LEN, "Panel name")?;
+    validate_max_len(payload.location.trim(), MAX_NAME_LEN, "Location")?;
+    validate_max_len(payload.voltage.trim(), 64, "Voltage")?;
+    validate_max_len(payload.manufacturer.trim(), MAX_NAME_LEN, "Manufacturer")?;
+    validate_max_len(payload.model_number.trim(), MAX_NAME_LEN, "Model number")?;
+    validate_max_len(&payload.notes, MAX_NOTES_LEN, "Notes")?;
+    if let Some(amps) = payload.main_amperage
+        && !(1..=MAX_MAIN_AMPERAGE).contains(&amps)
+    {
+        return Err(AppError::BadRequest(format!(
+            "main_amperage must be between 1 and {MAX_MAIN_AMPERAGE}"
+        )));
+    }
+    Ok(())
+}
+
 pub async fn fetch_panel_row(pool: &SqlitePool, id: &str) -> Result<PanelRow, AppError> {
+    let mut conn = pool.acquire().await?;
+    fetch_panel_row_conn(&mut conn, id).await
+}
+
+pub async fn fetch_panel_row_conn(
+    conn: &mut SqliteConnection,
+    id: &str,
+) -> Result<PanelRow, AppError> {
     sqlx::query_as::<_, PanelRow>("SELECT * FROM panels WHERE id = ?")
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Panel '{id}' not found")))
 }
@@ -460,18 +505,26 @@ pub async fn fetch_panel_breakers(
     pool: &SqlitePool,
     panel: &PanelRow,
 ) -> Result<Vec<BreakerDto>, AppError> {
+    let mut conn = pool.acquire().await?;
+    fetch_panel_breakers_conn(&mut conn, panel).await
+}
+
+pub async fn fetch_panel_breakers_conn(
+    conn: &mut SqliteConnection,
+    panel: &PanelRow,
+) -> Result<Vec<BreakerDto>, AppError> {
     let rows = sqlx::query_as::<_, BreakerRow>(
         "SELECT * FROM breakers WHERE panel_id = ? ORDER BY created_at ASC",
     )
     .bind(&panel.id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     let slot_rows = sqlx::query_as::<_, BreakerSlotRow>(
         "SELECT breaker_id, slot_number, half_slot FROM breaker_slots WHERE panel_id = ? ORDER BY slot_number ASC, half_slot ASC",
     )
     .bind(&panel.id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
 
     let mut slots_by_breaker: HashMap<String, Vec<SlotClaim>> = HashMap::new();
@@ -495,7 +548,7 @@ pub async fn fetch_panel_breakers(
         "#,
     )
     .bind(&panel.id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?
     .into_iter()
     .map(|r| (r.id, r.count))
@@ -510,14 +563,14 @@ pub async fn fetch_panel_breakers(
         "#,
     )
     .bind(&panel.id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?
     .into_iter()
     .map(|r| (r.id, r.count))
     .collect::<HashMap<_, _>>();
 
     let target_panel_names = sqlx::query_as::<_, PanelNameRow>("SELECT id, name FROM panels")
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await?
         .into_iter()
         .map(|r| (r.id, r.name))

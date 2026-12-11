@@ -30,18 +30,28 @@ pub fn normalize_opt(val: Option<&str>) -> Option<String> {
 pub async fn extract_multipart_file(
     mut multipart: Multipart,
     field_name: &str,
+    max_bytes: usize,
 ) -> Result<Vec<u8>, AppError> {
-    while let Some(field) = multipart
+    while let Some(mut field) = multipart
         .next_field()
         .await
         .map_err(|e| AppError::BadRequest(format!("Invalid multipart payload: {e}")))?
     {
         if field.name() == Some(field_name) {
-            let data = field
-                .bytes()
+            let mut out = Vec::new();
+            while let Some(chunk) = field
+                .chunk()
                 .await
-                .map_err(|e| AppError::BadRequest(format!("Failed reading upload: {e}")))?;
-            return Ok(data.to_vec());
+                .map_err(|e| AppError::BadRequest(format!("Failed reading upload: {e}")))?
+            {
+                if out.len().saturating_add(chunk.len()) > max_bytes {
+                    return Err(AppError::BadRequest(format!(
+                        "Uploaded file exceeds maximum allowed size of {max_bytes} bytes"
+                    )));
+                }
+                out.extend_from_slice(&chunk);
+            }
+            return Ok(out);
         }
     }
 

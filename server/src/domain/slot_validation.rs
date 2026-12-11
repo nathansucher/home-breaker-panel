@@ -263,6 +263,11 @@ pub fn validate_breaker_placement(
             "Breaker must claim at least one slot".to_string(),
         ));
     }
+    if candidate.slots.len() > 6 {
+        return Err(AppError::BadRequest(
+            "Breaker cannot claim more than 6 half-slots".to_string(),
+        ));
+    }
 
     // Deduplicate check & slot bounds
     let mut seen_claims: HashSet<(i64, String)> = HashSet::new();
