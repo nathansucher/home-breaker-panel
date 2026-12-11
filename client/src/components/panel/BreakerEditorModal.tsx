@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 import { createBreaker, deleteBreaker, updateBreaker } from '../../api/panels';
 import { ApiError } from '../../api/client';
@@ -37,6 +37,33 @@ interface BreakerEditorModalProps {
   onClose: () => void;
 }
 
+function recommendedWireGauge(amps: number | null, role: DeviceRole): string {
+  if (
+    role === 'blank' ||
+    role === 'spare' ||
+    role === 'surge_protector' ||
+    !amps ||
+    amps <= 0
+  ) {
+    return '';
+  }
+  if (amps <= 15) return '14 AWG';
+  if (amps <= 20) return '12 AWG';
+  if (amps <= 30) return '10 AWG';
+  if (amps <= 40) return '8 AWG';
+  if (amps <= 60) return '6 AWG';
+  if (amps <= 80) return '4 AWG';
+  if (amps <= 100) return '2 AWG';
+  if (amps <= 125) return '1/0 AWG';
+  if (amps <= 150) return '2/0 AWG';
+  if (amps <= 200) return '4/0 AWG';
+  return '';
+}
+
+function isExactPresetAmp(val: string): boolean {
+  return RESIDENTIAL_AMP_PRESETS.some((p) => String(p) === val);
+}
+
 export function BreakerEditorModal({
   panel,
   allPanels,
@@ -49,6 +76,7 @@ export function BreakerEditorModal({
   onClose,
 }: BreakerEditorModalProps) {
   const isEdit = breaker !== null;
+  const isSplitColumns = panel.phase_layout === 'split_columns';
 
   const initialMode: BreakerGeometryMode = breaker
     ? detectBreakerGeometryMode(breaker, panel)
@@ -59,16 +87,24 @@ export function BreakerEditorModal({
           )
         )
       ? 'tandem'
-      : panel.phase_layout === 'split_columns' && initialBusSection === 'upper'
+      : isSplitColumns && initialBusSection === 'upper'
         ? '2p_horizontal'
         : '1p_full';
 
+  const initialSlots: SlotClaim[] = breaker
+    ? breaker.slots
+    : defaultSlotsForMode(
+        panel,
+        initialMode,
+        initialSlot,
+        initialMode === 'quad_2p' ? 'B' : initialHalf
+      );
+
   const [geometryMode, setGeometryMode] = useState<BreakerGeometryMode>(initialMode);
 
-  const [slots, setSlots] = useState<SlotClaim[]>(() =>
-    breaker
-      ? breaker.slots
-      : defaultSlotsForMode(panel, initialMode, initialSlot, initialHalf)
+  const [slots, setSlots] = useState<SlotClaim[]>(initialSlots);
+  const [slotInput, setSlotInput] = useState<string>(() =>
+    String(initialSlots[0]?.slot_number ?? initialSlot)
   );
 
   const [busSection, setBusSection] = useState<BusSection>(
@@ -77,7 +113,17 @@ export function BreakerEditorModal({
   );
   const [label, setLabel] = useState(breaker?.label ?? '');
   const [amperage, setAmperage] = useState<string>(
-    breaker?.amperage ? String(breaker.amperage) : '20'
+    isEdit
+      ? breaker.amperage !== null
+        ? String(breaker.amperage)
+        : ''
+      : '20'
+  );
+  const [isCustomAmp, setIsCustomAmp] = useState<boolean>(
+    () =>
+      isEdit &&
+      breaker.amperage !== null &&
+      !RESIDENTIAL_AMP_PRESETS.includes(breaker.amperage as never)
   );
   const [deviceRole, setDeviceRole] = useState<DeviceRole>(
     breaker?.device_role ?? 'branch'
@@ -92,9 +138,16 @@ export function BreakerEditorModal({
     breaker?.handle_tie_group ?? ''
   );
   const [circuitVoltage, setCircuitVoltage] = useState<string>(
-    breaker?.circuit_voltage ?? '120V'
+    isEdit
+      ? breaker.circuit_voltage ?? ''
+      : initialMode === '2p_horizontal'
+        ? '240V'
+        : '120V'
   );
-  const [wireGauge, setWireGauge] = useState<string>(breaker?.wire_gauge ?? '12 AWG');
+  const [wireGauge, setWireGauge] = useState<string>(
+    isEdit ? breaker.wire_gauge ?? '' : recommendedWireGauge(20, 'branch')
+  );
+  const [wireGaugeTouched, setWireGaugeTouched] = useState<boolean>(isEdit);
   const [conductorMaterial, setConductorMaterial] = useState<ConductorMaterial>(
     breaker?.conductor_material ?? 'copper'
   );
@@ -112,13 +165,21 @@ export function BreakerEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const customAmpInputRef = useRef<HTMLInputElement | null>(null);
 
   const anchorSlot = slots[0]?.slot_number ?? initialSlot;
   const anchorHalf = slots[0]?.half_slot ?? initialHalf;
 
   function handleModeChange(nextMode: BreakerGeometryMode) {
     setGeometryMode(nextMode);
-    setSlots(defaultSlotsForMode(panel, nextMode, anchorSlot, anchorHalf));
+    const nextHalf = nextMode === 'quad_2p' ? 'B' : anchorHalf;
+    const nextSlots = defaultSlotsForMode(panel, nextMode, anchorSlot, nextHalf);
+    setSlots(nextSlots);
+    const resultingAnchor = nextSlots[0]?.slot_number ?? anchorSlot;
+    setSlotInput(String(resultingAnchor));
+    if (panel.bus_type === 'split_bus' && panel.split_upper_slots) {
+      setBusSection(resultingAnchor <= panel.split_upper_slots ? 'upper' : 'lower');
+    }
     if (nextMode === '2p_vertical' || nextMode === '2p_horizontal' || nextMode === 'quad_2p') {
       if (circuitVoltage === '120V') setCircuitVoltage('240V');
     } else if (nextMode === '1p_full' || nextMode === 'tandem') {
@@ -128,11 +189,42 @@ export function BreakerEditorModal({
     }
   }
 
-  function handleAnchorChange(nextSlot: number, nextHalf: 'A' | 'B' = anchorHalf) {
+  function applyAnchorSlot(
+    nextSlot: number,
+    nextHalf: 'A' | 'B' = anchorHalf,
+    syncInputText = true
+  ) {
     const safeSlot = Math.max(1, Math.min(panel.total_slots, nextSlot));
-    setSlots(defaultSlotsForMode(panel, geometryMode, safeSlot, nextHalf));
+    const nextSlots = defaultSlotsForMode(panel, geometryMode, safeSlot, nextHalf);
+    setSlots(nextSlots);
+    const resultingAnchor = nextSlots[0]?.slot_number ?? safeSlot;
+    if (syncInputText) {
+      setSlotInput(String(resultingAnchor));
+    }
     if (panel.bus_type === 'split_bus' && panel.split_upper_slots) {
-      setBusSection(safeSlot <= panel.split_upper_slots ? 'upper' : 'lower');
+      setBusSection(resultingAnchor <= panel.split_upper_slots ? 'upper' : 'lower');
+    }
+  }
+
+  function handleAmperageChange(nextAmpStr: string) {
+    setAmperage(nextAmpStr);
+    if (!wireGaugeTouched && deviceRole !== 'blank') {
+      const parsed = Number.parseInt(nextAmpStr, 10);
+      setWireGauge(recommendedWireGauge(Number.isFinite(parsed) ? parsed : null, deviceRole));
+    }
+  }
+
+  function handleDeviceRoleChange(nextRole: DeviceRole) {
+    setDeviceRole(nextRole);
+    if (nextRole === 'blank') {
+      setAmperage('');
+      setIsCustomAmp(false);
+      setWireGauge('');
+      setCircuitVoltage('');
+      setIsGeneratorBacked(false);
+    } else if (!wireGaugeTouched) {
+      const parsed = Number.parseInt(amperage, 10);
+      setWireGauge(recommendedWireGauge(Number.isFinite(parsed) ? parsed : null, nextRole));
     }
   }
 
@@ -152,21 +244,42 @@ export function BreakerEditorModal({
     e.preventDefault();
     setError(null);
 
+    const parsedSlot = Number.parseInt(slotInput, 10);
+    const clampedSlot = Number.isFinite(parsedSlot)
+      ? Math.max(1, Math.min(panel.total_slots, parsedSlot))
+      : anchorSlot;
+    const effectiveSlots =
+      clampedSlot !== anchorSlot
+        ? defaultSlotsForMode(panel, geometryMode, clampedSlot, anchorHalf)
+        : slots;
+    const effectiveBusSection: BusSection =
+      panel.bus_type === 'split_bus'
+        ? clampedSlot !== anchorSlot && panel.split_upper_slots
+          ? (effectiveSlots[0]?.slot_number ?? clampedSlot) <= panel.split_upper_slots
+            ? 'upper'
+            : 'lower'
+          : busSection
+        : 'main';
+
     const parsedAmps =
       deviceRole === 'blank' || !amperage.trim()
         ? null
         : Number.parseInt(amperage, 10);
 
     const payload: UpsertBreakerInput = {
-      bus_section: panel.bus_type === 'split_bus' ? busSection : 'main',
+      bus_section: effectiveBusSection,
       handle_tie_group: handleTieGroup.trim() ? handleTieGroup.trim() : null,
       poles: derivedPoles(),
       amperage: parsedAmps,
-      circuit_voltage: circuitVoltage ? (circuitVoltage as CircuitVoltage) : null,
-      wire_gauge: wireGauge.trim() ? wireGauge.trim() : null,
+      circuit_voltage:
+        deviceRole === 'blank' || !circuitVoltage
+          ? null
+          : (circuitVoltage as CircuitVoltage),
+      wire_gauge:
+        deviceRole === 'blank' || !wireGauge.trim() ? null : wireGauge.trim(),
       conductor_material: conductorMaterial,
       is_grounded: isGrounded,
-      is_generator_backed: isGeneratorBacked,
+      is_generator_backed: deviceRole === 'blank' ? false : isGeneratorBacked,
       protection_type: protectionType,
       device_role: deviceRole,
       target_panel_id:
@@ -176,7 +289,7 @@ export function BreakerEditorModal({
       color,
       is_on: isOn,
       notes,
-      slots,
+      slots: effectiveSlots,
     };
 
     setSaving(true);
@@ -207,7 +320,14 @@ export function BreakerEditorModal({
     }
   }
 
-  const otherPanels = allPanels.filter((p) => p.id !== panel.id && p.status === 'active');
+  const otherPanels = allPanels.filter(
+    (p) =>
+      p.id !== panel.id &&
+      (p.status === 'active' || p.id === breaker?.target_panel_id)
+  );
+  const preservedMissingTarget =
+    Boolean(breaker?.target_panel_id) &&
+    !otherPanels.some((p) => p.id === breaker?.target_panel_id);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
@@ -221,6 +341,7 @@ export function BreakerEditorModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -239,17 +360,28 @@ export function BreakerEditorModal({
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                 >
                   <option value="1p_full">1-Pole (Full Slot)</option>
-                  {panel.phase_layout === 'split_columns' ? (
-                    <option value="2p_horizontal">2-Pole Horizontal (L+R)</option>
+                  {isSplitColumns ? (
+                    <>
+                      <option value="2p_horizontal">2-Pole Horizontal (L+R)</option>
+                      {(geometryMode === '2p_vertical' ||
+                        (isEdit && initialMode === '2p_vertical')) && (
+                        <option value="2p_vertical">2-Pole Vertical (Legacy / Non-240V)</option>
+                      )}
+                      {(geometryMode === '3p_vertical' ||
+                        (isEdit && initialMode === '3p_vertical')) && (
+                        <option value="3p_vertical">3-Pole Vertical</option>
+                      )}
+                    </>
                   ) : (
-                    <option value="2p_vertical">2-Pole Vertical (240V)</option>
+                    <>
+                      <option value="2p_vertical">2-Pole Vertical (240V)</option>
+                      <option value="3p_vertical">3-Pole Vertical</option>
+                    </>
                   )}
-                  {panel.phase_layout === 'split_columns' && (
-                    <option value="2p_vertical">2-Pole Vertical</option>
-                  )}
-                  <option value="3p_vertical">3-Pole Vertical</option>
                   <option value="tandem">Tandem / Twin (Half-Slot)</option>
-                  {panel.phase_layout !== 'split_columns' && (
+                  {(!isSplitColumns ||
+                    geometryMode === 'quad_2p' ||
+                    (isEdit && initialMode === 'quad_2p')) && (
                     <option value="quad_2p">Quad Inner 2-Pole (1B+3A)</option>
                   )}
                 </select>
@@ -261,10 +393,28 @@ export function BreakerEditorModal({
                   type="number"
                   min={1}
                   max={panel.total_slots}
-                  value={anchorSlot}
-                  onChange={(e) =>
-                    handleAnchorChange(Number.parseInt(e.target.value, 10) || 1)
-                  }
+                  value={slotInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSlotInput(val);
+                    if (val.trim() === '') return;
+                    const parsed = Number.parseInt(val, 10);
+                    if (
+                      Number.isFinite(parsed) &&
+                      parsed >= 1 &&
+                      parsed <= panel.total_slots
+                    ) {
+                      applyAnchorSlot(parsed, anchorHalf, false);
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = Number.parseInt(slotInput, 10);
+                    applyAnchorSlot(
+                      Number.isFinite(parsed) ? parsed : anchorSlot,
+                      anchorHalf,
+                      true
+                    );
+                  }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                 />
               </div>
@@ -275,7 +425,7 @@ export function BreakerEditorModal({
                   <select
                     value={anchorHalf}
                     onChange={(e) =>
-                      handleAnchorChange(anchorSlot, e.target.value as 'A' | 'B')
+                      applyAnchorSlot(anchorSlot, e.target.value as 'A' | 'B')
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                   >
@@ -289,14 +439,15 @@ export function BreakerEditorModal({
                   <select
                     value={slots[0]?.half_slot ?? 'B'}
                     onChange={(e) => {
-                      const step = panel.column_layout === 'odd_even' ? 2 : 1;
-                      const s2 = Math.min(anchorSlot + step, panel.total_slots);
                       const firstHalf = e.target.value as 'A' | 'B';
-                      const secondHalf = firstHalf === 'B' ? 'A' : 'B';
-                      setSlots([
-                        { slot_number: anchorSlot, half_slot: firstHalf },
-                        { slot_number: s2, half_slot: secondHalf },
-                      ]);
+                      const nextSlots = defaultSlotsForMode(
+                        panel,
+                        'quad_2p',
+                        anchorSlot,
+                        firstHalf
+                      );
+                      setSlots(nextSlots);
+                      setSlotInput(String(nextSlots[0]?.slot_number ?? anchorSlot));
                     }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                   >
@@ -369,12 +520,19 @@ export function BreakerEditorModal({
               <div className="flex gap-1.5">
                 <select
                   value={
-                    RESIDENTIAL_AMP_PRESETS.includes(Number(amperage) as never)
-                      ? amperage
-                      : 'custom'
+                    isCustomAmp || !isExactPresetAmp(amperage) ? 'custom' : amperage
                   }
                   onChange={(e) => {
-                    if (e.target.value !== 'custom') setAmperage(e.target.value);
+                    if (e.target.value === 'custom') {
+                      setIsCustomAmp(true);
+                      requestAnimationFrame(() => {
+                        customAmpInputRef.current?.focus();
+                        customAmpInputRef.current?.select();
+                      });
+                    } else {
+                      setIsCustomAmp(false);
+                      handleAmperageChange(e.target.value);
+                    }
                   }}
                   disabled={deviceRole === 'blank'}
                   className="w-1/2 rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -387,12 +545,13 @@ export function BreakerEditorModal({
                   <option value="custom">Custom</option>
                 </select>
                 <input
+                  ref={customAmpInputRef}
                   type="number"
                   min={1}
                   max={1000}
                   disabled={deviceRole === 'blank'}
                   value={amperage}
-                  onChange={(e) => setAmperage(e.target.value)}
+                  onChange={(e) => handleAmperageChange(e.target.value)}
                   placeholder="Amps"
                   className="w-1/2 rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                 />
@@ -405,7 +564,7 @@ export function BreakerEditorModal({
               <label className="mb-1 block text-xs font-medium">Device Role</label>
               <select
                 value={deviceRole}
-                onChange={(e) => setDeviceRole(e.target.value as DeviceRole)}
+                onChange={(e) => handleDeviceRoleChange(e.target.value as DeviceRole)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
               >
                 {(Object.keys(DEVICE_ROLE_LABELS) as DeviceRole[]).map((role) => (
@@ -466,9 +625,15 @@ export function BreakerEditorModal({
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="">— Select Subpanel —</option>
+                {preservedMissingTarget && breaker?.target_panel_id && (
+                  <option value={breaker.target_panel_id}>
+                    {breaker.target_panel_name || breaker.target_panel_id} (archived / inactive)
+                  </option>
+                )}
                 {otherPanels.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({p.location || p.total_slots + ' spaces'})
+                    {p.name} ({p.location || p.total_slots + ' spaces'}
+                    {p.status !== 'active' ? ` · ${p.status}` : ''})
                   </option>
                 ))}
               </select>
@@ -485,8 +650,9 @@ export function BreakerEditorModal({
                 <label className="mb-1 block text-xs font-medium">Voltage</label>
                 <select
                   value={circuitVoltage}
+                  disabled={deviceRole === 'blank'}
                   onChange={(e) => setCircuitVoltage(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
                 >
                   <option value="">Unspecified</option>
                   <option value="120V">120V</option>
@@ -499,8 +665,12 @@ export function BreakerEditorModal({
                 <label className="mb-1 block text-xs font-medium">Wire Gauge</label>
                 <select
                   value={wireGauge}
-                  onChange={(e) => setWireGauge(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  disabled={deviceRole === 'blank'}
+                  onChange={(e) => {
+                    setWireGaugeTouched(true);
+                    setWireGauge(e.target.value);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
                 >
                   <option value="">Unknown</option>
                   {WIRE_GAUGE_PRESETS.map((g) => (
@@ -559,6 +729,7 @@ export function BreakerEditorModal({
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
+                    disabled={deviceRole === 'blank'}
                     checked={isGeneratorBacked}
                     onChange={(e) => setIsGeneratorBacked(e.target.checked)}
                     className="h-4 w-4 rounded"
@@ -618,9 +789,9 @@ export function BreakerEditorModal({
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="rounded-lg border border-slate-400 px-3 py-1.5 font-medium"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  Cancel
+                  Keep Breaker
                 </button>
               </div>
             </div>
