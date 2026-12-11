@@ -955,6 +955,7 @@ async fn execute_cutover_inside_tx(
         source_panel_prev_status: locked_source_panel.status.clone(),
         target_panel_id: upgrade.target_panel_id.clone(),
         target_panel_prev_status: locked_target_panel.status.clone(),
+        upgrade_prev_status: Some(upgrade.status.clone()),
         fixture_breakers,
         panel_location_pins,
         upstream_feeder_breakers,
@@ -1102,6 +1103,15 @@ async fn revert_cutover_inside_tx(
             ));
         }
     }
+    let restored_upgrade_status = match snapshot.upgrade_prev_status.as_deref() {
+        None => "draft",
+        Some(s @ ("draft" | "ready")) => s,
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "Pre-cutover snapshot contains invalid upgrade status".to_string(),
+            ));
+        }
+    };
 
     // Prevent reverting if post-cutover live references would be left pointing at a 'planned' panel
     let snap_fixture_ids: HashSet<&str> = snapshot
@@ -1242,10 +1252,11 @@ async fn revert_cutover_inside_tx(
     sqlx::query(
         r#"
         UPDATE panel_upgrades
-        SET status = 'draft', completed_at = NULL, pre_cutover_snapshot_json = NULL, updated_at = ?
+        SET status = ?, completed_at = NULL, pre_cutover_snapshot_json = NULL, updated_at = ?
         WHERE id = ?
         "#,
     )
+    .bind(restored_upgrade_status)
     .bind(&now)
     .bind(upgrade_id)
     .execute(&mut *conn)

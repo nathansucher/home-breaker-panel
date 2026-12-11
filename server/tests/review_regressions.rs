@@ -677,3 +677,223 @@ async fn upgrade_guards_prevent_target_delete_cancelled_reopen_archived_photo_an
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn revert_cutover_restores_ready_status() {
+    let tmp = std::env::temp_dir().join(format!("hbp-reg-ready-rev-{}", uuid::Uuid::new_v4()));
+    let pool = db::init_memory_pool().await.unwrap();
+    let app = build_router(AppState::new(pool, test_config(tmp.clone())));
+    let cookie = setup_authed_cookie(&app).await;
+
+    let p_old = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/panels")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-requested-with", "fetch")
+                    .body(Body::from(
+                        json!({
+                            "name": "Source Panel",
+                            "bus_type": "main_breaker",
+                            "breaker_style": "toggle",
+                            "column_layout": "odd_even",
+                            "phase_layout": "alternating_rows",
+                            "total_slots": 20
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let src_b = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/panels/{p_old}/breakers"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-requested-with", "fetch")
+                    .body(Body::from(
+                        json!({
+                            "bus_section": "main",
+                            "poles": 1,
+                            "amperage": 20,
+                            "label": "Kitchen",
+                            "slots": [
+                                { "slot_number": 1, "half_slot": "A" },
+                                { "slot_number": 1, "half_slot": "B" }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let upg = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/upgrades")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-requested-with", "fetch")
+                    .body(Body::from(
+                        json!({
+                            "name": "Ready Revert Plan",
+                            "source_panel_id": p_old,
+                            "target_panel": {
+                                "name": "Target Panel",
+                                "bus_type": "main_breaker",
+                                "breaker_style": "toggle",
+                                "column_layout": "odd_even",
+                                "phase_layout": "alternating_rows",
+                                "total_slots": 40
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let upg_id = upg["id"].as_str().unwrap().to_string();
+    let tgt_panel = upg["target_panel"]["id"].as_str().unwrap().to_string();
+
+    let tgt_b = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/panels/{tgt_panel}/breakers"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-requested-with", "fetch")
+                    .body(Body::from(
+                        json!({
+                            "bus_section": "main",
+                            "poles": 1,
+                            "amperage": 20,
+                            "label": "Kitchen",
+                            "slots": [
+                                { "slot_number": 1, "half_slot": "A" },
+                                { "slot_number": 1, "half_slot": "B" }
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let map_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("/api/upgrades/{upg_id}/mappings"))
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-requested-with", "fetch")
+                .body(Body::from(
+                    json!({
+                        "mappings": [
+                            {
+                                "source_breaker_id": src_b,
+                                "target_breaker_id": tgt_b,
+                                "action": "move",
+                                "cutover_notes": ""
+                            }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(map_resp.status(), StatusCode::OK);
+
+    let ready_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("/api/upgrades/{upg_id}"))
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-requested-with", "fetch")
+                .body(Body::from(
+                    json!({
+                        "name": "Ready Revert Plan",
+                        "status": "ready"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ready_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(ready_resp).await["status"], "ready");
+
+    let cutover_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/upgrades/{upg_id}/cutover"))
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cutover_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(cutover_resp).await["status"], "completed");
+
+    let revert_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/upgrades/{upg_id}/revert"))
+                .header(header::COOKIE, &cookie)
+                .header("x-requested-with", "fetch")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revert_resp.status(), StatusCode::OK);
+    assert_eq!(body_json(revert_resp).await["status"], "ready");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
