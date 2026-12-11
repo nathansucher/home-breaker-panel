@@ -23,6 +23,7 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<BackupImportResponse | null>(null);
+  const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null);
 
   async function handleExport(format: 'zip' | 'json') {
     setError(null);
@@ -36,18 +37,19 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
     }
   }
 
-  async function handleImport(file: File | undefined) {
-    if (!file) return;
+  async function handleConfirmRestore() {
+    if (!pendingRestoreFile) return;
     setError(null);
     setResult(null);
     setBusy(true);
     try {
-      const res = await importBackup(file);
+      const res = await importBackup(pendingRestoreFile);
       setResult(res);
       onRestored();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Backup restore failed.');
     } finally {
+      setPendingRestoreFile(null);
       setBusy(false);
     }
   }
@@ -62,8 +64,9 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
           </button>
@@ -105,17 +108,54 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
               Restoring validates schema version, slot rules, and image magic bytes atomically inside one SQLite transaction. Existing panels &amp; floors will be replaced (login credentials are preserved).
             </p>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
-              <Upload className="h-3.5 w-3.5" />
-              {busy ? 'Restoring...' : 'Select .zip or .json Backup'}
-              <input
-                type="file"
-                accept=".zip,.json,application/zip,application/json"
-                disabled={busy}
-                className="hidden"
-                onChange={(e) => handleImport(e.target.files?.[0])}
-              />
-            </label>
+            {!pendingRestoreFile ? (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
+                <Upload className="h-3.5 w-3.5" />
+                {busy ? 'Restoring...' : 'Select .zip or .json Backup'}
+                <input
+                  type="file"
+                  accept=".zip,.json,application/zip,application/json"
+                  disabled={busy}
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    e.target.value = '';
+                    if (!file) return;
+                    setError(null);
+                    setResult(null);
+                    setPendingRestoreFile(file);
+                  }}
+                />
+              </label>
+            ) : (
+              <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-600 dark:text-red-300">
+                <div className="mb-1 flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Confirm Full Database Restore
+                </div>
+                <p className="mb-2.5">
+                  Restoring from <strong>{pendingRestoreFile.name}</strong> will permanently replace all existing panels, breakers, floor plans, fixtures, upgrade plans, and uploaded images.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleConfirmRestore}
+                    className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                  >
+                    {busy ? 'Restoring...' : 'Confirm Restore'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPendingRestoreFile(null)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {error && (

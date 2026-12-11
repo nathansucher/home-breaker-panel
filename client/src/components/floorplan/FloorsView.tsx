@@ -43,12 +43,16 @@ import { RoomEditorModal } from './RoomEditorModal';
 interface FloorsViewProps {
   initialFloorId?: string | null;
   initialSelectedFixtureId?: string | null;
+  jumpNonce?: number | null;
+  onJumpConsumed?: (nonce: number) => void;
   onOpenPanel?: (panelId: string, breakerId?: string | null) => void;
 }
 
 export function FloorsView({
   initialFloorId = null,
   initialSelectedFixtureId = null,
+  jumpNonce = null,
+  onJumpConsumed,
   onOpenPanel,
 }: FloorsViewProps) {
   const [floors, setFloors] = useState<FloorSummary[]>([]);
@@ -77,7 +81,10 @@ export function FloorsView({
     fixture: Fixture | null;
     pos: { x: number; y: number };
   } | null>(null);
+
   const refreshSeqRef = useRef(0);
+  const didLoadRef = useRef(false);
+  const appliedJumpNonceRef = useRef<number | null>(null);
 
   const refreshAll = useCallback(async (preferId?: string | null) => {
     const seq = ++refreshSeqRef.current;
@@ -101,8 +108,9 @@ export function FloorsView({
         setDetail(null);
       }
     } catch (err) {
-      if (seq !== refreshSeqRef.current) return;
-      setError(err instanceof ApiError ? err.message : 'Failed to load floors.');
+      if (seq === refreshSeqRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load floors.');
+      }
     } finally {
       if (seq === refreshSeqRef.current) {
         setLoading(false);
@@ -111,19 +119,37 @@ export function FloorsView({
   }, []);
 
   useEffect(() => {
-    refreshAll(initialFloorId);
-    setSelectedFixtureId(initialSelectedFixtureId);
-  }, [refreshAll, initialFloorId, initialSelectedFixtureId]);
+    if (jumpNonce != null) {
+      if (appliedJumpNonceRef.current === jumpNonce) return;
+      appliedJumpNonceRef.current = jumpNonce;
+      didLoadRef.current = true;
+      refreshAll(initialFloorId);
+      setSelectedRoomId(null);
+      setSelectedFixtureId(initialSelectedFixtureId);
+      onJumpConsumed?.(jumpNonce);
+      return;
+    }
+
+    if (!didLoadRef.current) {
+      didLoadRef.current = true;
+      refreshAll(initialFloorId);
+      setSelectedFixtureId(initialSelectedFixtureId);
+    }
+  }, [refreshAll, initialFloorId, initialSelectedFixtureId, jumpNonce, onJumpConsumed]);
 
   async function selectFloor(id: string) {
+    const seq = ++refreshSeqRef.current;
     setSelectedId(id);
     setSelectedRoomId(null);
     setSelectedFixtureId(null);
     try {
       const d = await getFloor(id);
+      if (seq !== refreshSeqRef.current) return;
       setDetail(d);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load floor.');
+      if (seq === refreshSeqRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load floor.');
+      }
     }
   }
 
@@ -173,7 +199,8 @@ export function FloorsView({
 
   async function handleMoveResizeRoom(
     room: Room,
-    next: { x: number; y: number; width: number; height: number; points: Point2D[] | null }
+    next: { x: number; y: number; width: number; height: number; points: Point2D[] | null },
+    isWholeRoomMove: boolean
   ) {
     if (!detail) return;
     try {
@@ -182,7 +209,7 @@ export function FloorsView({
         ...next,
         color: room.color,
         notes: room.notes,
-        translate_fixtures: movePinsWithRoom,
+        translate_fixtures: movePinsWithRoom && isWholeRoomMove,
       });
       await refreshAll(detail.id);
     } catch (err) {
@@ -607,6 +634,21 @@ export function FloorsView({
           onSaved={(saved) => {
             setShowFloorModal(null);
             refreshAll(saved.id);
+          }}
+          onBackgroundChanged={(updated) => {
+            setDetail(updated);
+            setFloors((prev) =>
+              prev.map((f) =>
+                f.id === updated.id
+                  ? {
+                      ...f,
+                      background_image: updated.background_image,
+                      background_opacity: updated.background_opacity,
+                      updated_at: updated.updated_at,
+                    }
+                  : f
+              )
+            );
           }}
           onDeleted={() => {
             setShowFloorModal(null);

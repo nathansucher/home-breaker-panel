@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeftRight,
@@ -32,15 +32,34 @@ interface AppShellProps {
 
 export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('panels');
+  const jumpSeqRef = useRef(0);
   const [panelJump, setPanelJump] = useState<{
     panelId: string;
     breakerId: string | null;
+    nonce: number;
   } | null>(null);
   const [floorJump, setFloorJump] = useState<{
     floorId: string;
     fixtureId: string | null;
+    nonce: number;
   } | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
+
+  const handlePanelJumpConsumed = useCallback((nonce: number) => {
+    setPanelJump((prev) => (prev && prev.nonce === nonce ? null : prev));
+  }, []);
+
+  const handleFloorJumpConsumed = useCallback((nonce: number) => {
+    setFloorJump((prev) => (prev && prev.nonce === nonce ? null : prev));
+  }, []);
+
+  function handleSelectTab(tab: TabKey) {
+    if (tab !== activeTab) {
+      setPanelJump(null);
+      setFloorJump(null);
+    }
+    setActiveTab(tab);
+  }
 
   const [darkMode, setDarkMode] = useState(true);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -104,7 +123,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => setActiveTab(item.key)}
+                  onClick={() => handleSelectTab(item.key)}
                   className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     active
                       ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
@@ -180,6 +199,8 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             key={`panels-${refreshNonce}`}
             initialPanelId={panelJump?.panelId ?? null}
             initialSelectedBreakerId={panelJump?.breakerId ?? null}
+            jumpNonce={panelJump?.nonce ?? null}
+            onJumpConsumed={handlePanelJumpConsumed}
           />
         )}
 
@@ -188,8 +209,10 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             key={`floors-${refreshNonce}`}
             initialFloorId={floorJump?.floorId ?? null}
             initialSelectedFixtureId={floorJump?.fixtureId ?? null}
+            jumpNonce={floorJump?.nonce ?? null}
+            onJumpConsumed={handleFloorJumpConsumed}
             onOpenPanel={(panelId, breakerId = null) => {
-              setPanelJump({ panelId, breakerId });
+              setPanelJump({ panelId, breakerId, nonce: ++jumpSeqRef.current });
               setActiveTab('panels');
             }}
           />
@@ -202,6 +225,10 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             initialBreakerId={panelJump?.breakerId ?? null}
             initialFloorId={floorJump?.floorId ?? null}
             initialFixtureId={floorJump?.fixtureId ?? null}
+            panelJumpNonce={panelJump?.nonce ?? null}
+            floorJumpNonce={floorJump?.nonce ?? null}
+            onPanelJumpConsumed={handlePanelJumpConsumed}
+            onFloorJumpConsumed={handleFloorJumpConsumed}
           />
         )}
 
@@ -220,7 +247,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             <button
               key={item.key}
               type="button"
-              onClick={() => setActiveTab(item.key)}
+              onClick={() => handleSelectTab(item.key)}
               className={`flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium ${
                 active ? 'text-amber-500' : 'text-slate-500 dark:text-slate-400'
               }`}
@@ -243,11 +270,11 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
       {showSearch && (
         <SearchPalette
           onSelectPanel={(panelId, breakerId = null) => {
-            setPanelJump({ panelId, breakerId });
+            setPanelJump({ panelId, breakerId, nonce: ++jumpSeqRef.current });
             setActiveTab('panels');
           }}
           onSelectFloor={(floorId, fixtureId = null) => {
-            setFloorJump({ floorId, fixtureId });
+            setFloorJump({ floorId, fixtureId, nonce: ++jumpSeqRef.current });
             setActiveTab('floors');
           }}
           onClose={() => setShowSearch(false)}

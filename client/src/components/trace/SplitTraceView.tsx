@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Cpu,
@@ -23,6 +23,10 @@ interface SplitTraceViewProps {
   initialBreakerId?: string | null;
   initialFloorId?: string | null;
   initialFixtureId?: string | null;
+  panelJumpNonce?: number | null;
+  floorJumpNonce?: number | null;
+  onPanelJumpConsumed?: (nonce: number) => void;
+  onFloorJumpConsumed?: (nonce: number) => void;
 }
 
 export function SplitTraceView({
@@ -30,6 +34,10 @@ export function SplitTraceView({
   initialBreakerId = null,
   initialFloorId = null,
   initialFixtureId = null,
+  panelJumpNonce = null,
+  floorJumpNonce = null,
+  onPanelJumpConsumed,
+  onFloorJumpConsumed,
 }: SplitTraceViewProps) {
   const [panels, setPanels] = useState<PanelDetail[]>([]);
   const [floors, setFloors] = useState<FloorDetail[]>([]);
@@ -53,18 +61,25 @@ export function SplitTraceView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const loadSeqRef = useRef(0);
+  const appliedPanelJumpNonceRef = useRef<number | null>(null);
+  const appliedFloorJumpNonceRef = useRef<number | null>(null);
+
   const loadAll = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       setError(null);
       const [panelSummaries, floorSummaries] = await Promise.all([
         listPanels('active'),
         listFloors(),
       ]);
+      if (seq !== loadSeqRef.current) return;
 
       const [panelDetails, floorDetails] = await Promise.all([
         Promise.all(panelSummaries.map((p) => getPanel(p.id))),
         Promise.all(floorSummaries.map((f) => getFloor(f.id))),
       ]);
+      if (seq !== loadSeqRef.current) return;
 
       setPanels(panelDetails);
       setFloors(floorDetails);
@@ -80,9 +95,13 @@ export function SplitTraceView({
           : floorDetails[0]?.id ?? null
       );
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load trace data.');
+      if (seq === loadSeqRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load trace data.');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -91,11 +110,26 @@ export function SplitTraceView({
   }, [loadAll]);
 
   useEffect(() => {
-    if (initialPanelId) setActivePanelId(initialPanelId);
-    if (initialBreakerId !== undefined) setSelectedBreakerId(initialBreakerId);
-    if (initialFloorId) setActiveFloorId(initialFloorId);
-    if (initialFixtureId !== undefined) setSelectedFixtureId(initialFixtureId);
-  }, [initialPanelId, initialBreakerId, initialFloorId, initialFixtureId]);
+    if (panelJumpNonce != null && appliedPanelJumpNonceRef.current !== panelJumpNonce) {
+      appliedPanelJumpNonceRef.current = panelJumpNonce;
+      if (initialPanelId) setActivePanelId(initialPanelId);
+      setSelectedBreakerId(initialBreakerId ?? null);
+      setHoveredBreakerId(null);
+      setSelectedRoomId(null);
+      onPanelJumpConsumed?.(panelJumpNonce);
+    }
+  }, [panelJumpNonce, initialPanelId, initialBreakerId, onPanelJumpConsumed]);
+
+  useEffect(() => {
+    if (floorJumpNonce != null && appliedFloorJumpNonceRef.current !== floorJumpNonce) {
+      appliedFloorJumpNonceRef.current = floorJumpNonce;
+      if (initialFloorId) setActiveFloorId(initialFloorId);
+      setSelectedFixtureId(initialFixtureId ?? null);
+      setHoveredBreakerId(null);
+      setSelectedRoomId(null);
+      onFloorJumpConsumed?.(floorJumpNonce);
+    }
+  }, [floorJumpNonce, initialFloorId, initialFixtureId, onFloorJumpConsumed]);
 
   const activePanel = useMemo(
     () => panels.find((p) => p.id === activePanelId) ?? null,
@@ -184,6 +218,7 @@ export function SplitTraceView({
   }, [floors, tracedBreakerIds]);
 
   function handleSelectBreaker(breaker: Breaker) {
+    setHoveredBreakerId(null);
     setSelectedRoomId(null);
     setSelectedFixtureId(null);
     setSelectedBreakerId((prev) => (prev === breaker.id ? null : breaker.id));
@@ -217,6 +252,8 @@ export function SplitTraceView({
         y: fixture.y,
         notes: fixture.notes,
       });
+      // Invalidate any earlier in-flight loadAll() before applying optimistic state.
+      loadSeqRef.current += 1;
       setFloors((prev) =>
         prev.map((f) =>
           f.id === updated.floor_id
@@ -238,6 +275,7 @@ export function SplitTraceView({
   }
 
   function handleSelectFixture(fixture: Fixture | null) {
+    setHoveredBreakerId(null);
     setSelectedRoomId(null);
     setSelectedFixtureId(fixture?.id ?? null);
     if (!fixture) {
@@ -267,6 +305,7 @@ export function SplitTraceView({
   }
 
   function handleSelectRoom(room: Room | null) {
+    setHoveredBreakerId(null);
     setSelectedFixtureId(null);
     setSelectedBreakerId(null);
     setSelectedRoomId(room?.id ?? null);
@@ -489,8 +528,10 @@ export function SplitTraceView({
               selectedBreakerId={selectedBreakerId}
               highlightedBreakerIds={tracedBreakerIds}
               onSelectBreaker={handleSelectBreaker}
-              onHoverBreaker={(b) => setHoveredBreakerId(b?.id ?? null)}
-              onClickEmptySlot={() => {}}
+              onHoverBreaker={(b) => {
+                if (selectedBreakerId || selectedFixtureId || selectedRoomId) return;
+                setHoveredBreakerId(b?.id ?? null);
+              }}
               onJumpToPanel={(pid) => setActivePanelId(pid)}
             />
           )}

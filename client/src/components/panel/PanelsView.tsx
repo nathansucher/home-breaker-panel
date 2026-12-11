@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Cpu,
@@ -21,11 +21,15 @@ import { PrintDirectory } from './PrintDirectory';
 interface PanelsViewProps {
   initialPanelId?: string | null;
   initialSelectedBreakerId?: string | null;
+  jumpNonce?: number | null;
+  onJumpConsumed?: (nonce: number) => void;
 }
 
 export function PanelsView({
   initialPanelId = null,
   initialSelectedBreakerId = null,
+  jumpNonce = null,
+  onJumpConsumed,
 }: PanelsViewProps = {}) {
   const [panels, setPanels] = useState<PanelSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialPanelId);
@@ -46,10 +50,16 @@ export function PanelsView({
     busSection: BusSection;
   } | null>(null);
 
+  const refreshSeqRef = useRef(0);
+  const didLoadRef = useRef(false);
+  const appliedJumpNonceRef = useRef<number | null>(null);
+
   const refreshAll = useCallback(async (preferPanelId?: string | null) => {
+    const seq = ++refreshSeqRef.current;
     try {
       setError(null);
       const list = await listPanels('active');
+      if (seq !== refreshSeqRef.current) return;
       setPanels(list);
 
       const targetId =
@@ -60,29 +70,52 @@ export function PanelsView({
       setSelectedId(targetId);
       if (targetId) {
         const d = await getPanel(targetId);
+        if (seq !== refreshSeqRef.current) return;
         setDetail(d);
       } else {
         setDetail(null);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load panels.');
+      if (seq === refreshSeqRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load panels.');
+      }
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    refreshAll(initialPanelId);
-    setHighlightedBreakerId(initialSelectedBreakerId);
-  }, [refreshAll, initialPanelId, initialSelectedBreakerId]);
+    if (jumpNonce != null) {
+      if (appliedJumpNonceRef.current === jumpNonce) return;
+      appliedJumpNonceRef.current = jumpNonce;
+      didLoadRef.current = true;
+      refreshAll(initialPanelId);
+      setHighlightedBreakerId(initialSelectedBreakerId);
+      onJumpConsumed?.(jumpNonce);
+      return;
+    }
+
+    if (!didLoadRef.current) {
+      didLoadRef.current = true;
+      refreshAll(initialPanelId);
+      setHighlightedBreakerId(initialSelectedBreakerId);
+    }
+  }, [refreshAll, initialPanelId, initialSelectedBreakerId, jumpNonce, onJumpConsumed]);
 
   async function selectPanel(id: string) {
+    const seq = ++refreshSeqRef.current;
     setSelectedId(id);
+    setHighlightedBreakerId(null);
     try {
       const d = await getPanel(id);
+      if (seq !== refreshSeqRef.current) return;
       setDetail(d);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load panel.');
+      if (seq === refreshSeqRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load panel.');
+      }
     }
   }
 

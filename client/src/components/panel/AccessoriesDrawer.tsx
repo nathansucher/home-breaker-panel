@@ -37,10 +37,12 @@ export function AccessoriesDrawer({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     setShowForm(false);
     setEditing(null);
+    setConfirmDelete(false);
     setError(null);
   }, [panel.id]);
 
@@ -48,12 +50,14 @@ export function AccessoriesDrawer({
     if (readOnly) {
       setShowForm(false);
       setEditing(null);
+      setConfirmDelete(false);
       setError(null);
     }
   }, [readOnly]);
 
   function openNew() {
     setEditing(null);
+    setConfirmDelete(false);
     setAccessoryType('surge_protector');
     setName('');
     setManufacturer('');
@@ -69,6 +73,7 @@ export function AccessoriesDrawer({
 
   function openEdit(acc: PanelAccessory) {
     setEditing(acc);
+    setConfirmDelete(false);
     setAccessoryType(acc.accessory_type);
     setName(acc.name);
     setManufacturer(acc.manufacturer);
@@ -107,6 +112,7 @@ export function AccessoriesDrawer({
         await createAccessory(panel.id, payload);
       }
       setShowForm(false);
+      setConfirmDelete(false);
       onChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to save accessory.');
@@ -121,6 +127,7 @@ export function AccessoriesDrawer({
     try {
       await deleteAccessory(id);
       setShowForm(false);
+      setConfirmDelete(false);
       onChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete accessory.');
@@ -213,10 +220,10 @@ export function AccessoriesDrawer({
             <span className="text-xs font-semibold">
               {editing ? `Edit: ${editing.name}` : 'New Panel Accessory'}
             </span>
-            {editing && (
+            {editing && !confirmDelete && (
               <button
                 type="button"
-                onClick={() => handleDelete(editing.id)}
+                onClick={() => setConfirmDelete(true)}
                 disabled={saving}
                 className="inline-flex items-center gap-1 text-xs text-red-500 hover:underline"
               >
@@ -341,10 +348,39 @@ export function AccessoriesDrawer({
             </div>
           )}
 
+          {confirmDelete && editing && (
+            <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-600 dark:text-red-300">
+              <p className="mb-2">
+                Delete accessory <strong>{editing.name}</strong>? This cannot be undone.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDelete(editing.id)}
+                  disabled={saving}
+                  className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                >
+                  {saving ? 'Deleting...' : 'Delete Accessory'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={saving}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Keep Accessory
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowForm(false)}
+              onClick={() => {
+                setShowForm(false);
+                setConfirmDelete(false);
+              }}
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700"
             >
               Cancel

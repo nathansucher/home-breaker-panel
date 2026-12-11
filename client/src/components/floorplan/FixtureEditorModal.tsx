@@ -20,6 +20,7 @@ import {
   outletVoltageForType,
 } from '../../types/floor';
 import { PanelDetail, PanelSummary } from '../../types/panel';
+import { wouldCreateGfciCycle } from '../../utils/floorGeometry';
 import { formatSlotSummary } from '../../utils/panelGeometry';
 import {
   NewOutletAccessoryDraft,
@@ -120,14 +121,19 @@ export function FixtureEditorModal({
   }, [fixture?.id]);
 
   useEffect(() => {
+    let cancelled = false;
     listPanels('active')
       .then((list) => {
+        if (cancelled) return;
         setPanels(list);
         setSelectedPanelId((prev) =>
           !prev && list.length > 0 && !fixture?.breaker_id ? list[0].id : prev
         );
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [fixture?.breaker_id]);
 
   useEffect(() => {
@@ -135,9 +141,17 @@ export function FixtureEditorModal({
       setPanelDetail(null);
       return;
     }
+    let cancelled = false;
     getPanel(selectedPanelId)
-      .then(setPanelDetail)
-      .catch(() => setPanelDetail(null));
+      .then((detail) => {
+        if (!cancelled) setPanelDetail(detail);
+      })
+      .catch(() => {
+        if (!cancelled) setPanelDetail(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedPanelId]);
 
   async function handleSubmit(e: FormEvent) {
@@ -146,12 +160,13 @@ export function FixtureEditorModal({
     setSaving(true);
 
     const activeFixtureId = fixture?.id ?? createdFixtureId;
+    const isPanelLocation = fixtureType === 'panel_location';
     const payload = {
       room_id: roomId || null,
-      breaker_id: breakerId || null,
-      protected_by_fixture_id: protectedById || null,
+      breaker_id: isPanelLocation ? null : breakerId || null,
+      protected_by_fixture_id: isPanelLocation ? null : protectedById || null,
       linked_panel_id:
-        fixtureType === 'panel_location' && linkedPanelId ? linkedPanelId : null,
+        isPanelLocation && linkedPanelId ? linkedPanelId : null,
       name: name.trim(),
       fixture_type: fixtureType,
       x: fixture?.x ?? initialPos.x,
@@ -338,8 +353,29 @@ export function FixtureEditorModal({
   const upstreamGfciCandidates = floor.fixtures.filter(
     (f) =>
       f.id !== effectiveFixtureId &&
-      (f.fixture_type === 'gfci_outlet' || f.fixture_type === 'dead_front_gfci')
+      (f.fixture_type === 'gfci_outlet' || f.fixture_type === 'dead_front_gfci') &&
+      !wouldCreateGfciCycle(effectiveFixtureId ?? undefined, f.id, floor.fixtures)
   );
+
+  const selectedUpstreamGfci = protectedById
+    ? upstreamGfciCandidates.find((g) => g.id === protectedById) ?? null
+    : null;
+
+  let gfciMismatchWarning: string | null = null;
+  if (selectedUpstreamGfci) {
+    if (
+      selectedUpstreamGfci.panel_id &&
+      selectedPanelId &&
+      selectedUpstreamGfci.panel_id !== selectedPanelId
+    ) {
+      gfciMismatchWarning = `Selected upstream GFCI "${selectedUpstreamGfci.name}" is on a different panel (${selectedUpstreamGfci.panel_name || 'other panel'}). Downstream loads are normally on the same circuit.`;
+    } else if (selectedUpstreamGfci.breaker_id !== (breakerId || null)) {
+      const upstreamBreaker = selectedUpstreamGfci.breaker_slots_summary
+        ? `#${selectedUpstreamGfci.breaker_slots_summary}`
+        : 'Unassigned';
+      gfciMismatchWarning = `Selected upstream GFCI "${selectedUpstreamGfci.name}" is on a different breaker (${upstreamBreaker}). Downstream loads are normally on the same circuit.`;
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
@@ -353,6 +389,7 @@ export function FixtureEditorModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -486,6 +523,11 @@ export function FixtureEditorModal({
                     </option>
                   ))}
                 </select>
+                {gfciMismatchWarning && (
+                  <div className="mt-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-600 dark:text-amber-300">
+                    {gfciMismatchWarning}
+                  </div>
+                )}
               </div>
             </div>
           )}
