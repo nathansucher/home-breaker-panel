@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Flame,
@@ -41,12 +41,16 @@ import { RoomEditorModal } from './RoomEditorModal';
 interface FloorsViewProps {
   initialFloorId?: string | null;
   initialSelectedFixtureId?: string | null;
+  jumpNonce?: number | null;
+  onJumpConsumed?: (nonce: number) => void;
   onOpenPanel?: (panelId: string, breakerId?: string | null) => void;
 }
 
 export function FloorsView({
   initialFloorId = null,
   initialSelectedFixtureId = null,
+  jumpNonce = null,
+  onJumpConsumed,
   onOpenPanel,
 }: FloorsViewProps) {
   const [floors, setFloors] = useState<FloorSummary[]>([]);
@@ -76,10 +80,16 @@ export function FloorsView({
     pos: { x: number; y: number };
   } | null>(null);
 
+  const refreshSeqRef = useRef(0);
+  const didLoadRef = useRef(false);
+  const appliedJumpNonceRef = useRef<number | null>(null);
+
   const refreshAll = useCallback(async (preferId?: string | null) => {
+    const seq = ++refreshSeqRef.current;
     try {
       setError(null);
       const list = await listFloors();
+      if (seq !== refreshSeqRef.current) return;
       setFloors(list);
 
       const targetId =
@@ -90,31 +100,54 @@ export function FloorsView({
 
       if (targetId) {
         const d = await getFloor(targetId);
+        if (seq !== refreshSeqRef.current) return;
         setDetail(d);
       } else {
         setDetail(null);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load floors.');
+      if (seq === refreshSeqRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load floors.');
+      }
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    refreshAll(initialFloorId);
-    setSelectedFixtureId(initialSelectedFixtureId);
-  }, [refreshAll, initialFloorId, initialSelectedFixtureId]);
+    if (jumpNonce != null) {
+      if (appliedJumpNonceRef.current === jumpNonce) return;
+      appliedJumpNonceRef.current = jumpNonce;
+      didLoadRef.current = true;
+      refreshAll(initialFloorId);
+      setSelectedRoomId(null);
+      setSelectedFixtureId(initialSelectedFixtureId);
+      onJumpConsumed?.(jumpNonce);
+      return;
+    }
+
+    if (!didLoadRef.current) {
+      didLoadRef.current = true;
+      refreshAll(initialFloorId);
+      setSelectedFixtureId(initialSelectedFixtureId);
+    }
+  }, [refreshAll, initialFloorId, initialSelectedFixtureId, jumpNonce, onJumpConsumed]);
 
   async function selectFloor(id: string) {
+    const seq = ++refreshSeqRef.current;
     setSelectedId(id);
     setSelectedRoomId(null);
     setSelectedFixtureId(null);
     try {
       const d = await getFloor(id);
+      if (seq !== refreshSeqRef.current) return;
       setDetail(d);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load floor.');
+      if (seq === refreshSeqRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load floor.');
+      }
     }
   }
 
