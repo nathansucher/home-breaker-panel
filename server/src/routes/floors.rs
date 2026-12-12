@@ -8,15 +8,17 @@ use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
+use crate::domain::accessory_catalog::round_amps;
 use crate::domain::upload_safety::{
     cleanup_upload_if_unreferenced, save_validated_image, MAX_UPLOAD_BYTES,
 };
 use crate::domain::validation::{validate_max_len, MAX_NAME_LEN};
 use crate::error::AppError;
 use crate::models::floor::{
-    FixtureDto, FixtureRow, FloorDetailDto, FloorRow, FloorSummaryDto, RoomDto, RoomRow,
-    UpsertFloorPayload,
+    FixtureDto, FixtureRow, FloorDetailDto, FloorRow, FloorSummaryDto, OutletAccessoryDto,
+    OutletAccessoryRow, RoomDto, RoomRow, UpsertFloorPayload,
 };
+use crate::routes::outlet_accessories::outlet_accessory_row_to_dto;
 use crate::routes::rooms::room_row_to_dto;
 use crate::routes::{extract_multipart_file, OkResponse};
 use crate::AppState;
@@ -417,6 +419,20 @@ async fn hydrate_fixture_dtos(
             .map(|r| (r.id, r.name))
             .collect();
 
+    let accessory_rows = sqlx::query_as::<_, OutletAccessoryRow>(
+        "SELECT * FROM outlet_accessories ORDER BY created_at ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut accessories_by_fixture: HashMap<String, Vec<OutletAccessoryDto>> = HashMap::new();
+    for row in accessory_rows {
+        accessories_by_fixture
+            .entry(row.fixture_id.clone())
+            .or_default()
+            .push(outlet_accessory_row_to_dto(row));
+    }
+
     let dtos = rows
         .into_iter()
         .map(|f| {
@@ -448,6 +464,13 @@ async fn hydrate_fixture_dtos(
                 .linked_panel_id
                 .as_ref()
                 .and_then(|pid| panel_names.get(pid).cloned());
+            let accessories = accessories_by_fixture.remove(&f.id).unwrap_or_default();
+            let total_load_amps = round_amps(
+                accessories
+                    .iter()
+                    .map(|a| a.amps * (a.quantity as f64))
+                    .sum(),
+            );
 
             FixtureDto {
                 id: f.id,
@@ -472,6 +495,8 @@ async fn hydrate_fixture_dtos(
                 x: f.x,
                 y: f.y,
                 notes: f.notes,
+                accessories,
+                total_load_amps,
                 created_at: f.created_at,
                 updated_at: f.updated_at,
             }

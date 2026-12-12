@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::StatusCode;
@@ -9,6 +9,7 @@ use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
+use crate::domain::accessory_catalog::{outlet_expected_voltage, round_amps};
 use crate::domain::slot_validation::{
     compute_panel_warnings, slot_phase_leg, validate_panel_config, validate_panel_resize,
     BreakerPlacementInput, PanelValidationConfig, SlotClaim,
@@ -39,6 +40,19 @@ struct CountRow {
 struct GroupedCountRow {
     id: String,
     count: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct BreakerLoadAggRow {
+    id: String,
+    total_amps: f64,
+    item_count: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct BreakerFixtureTypeRow {
+    breaker_id: String,
+    fixture_type: String,
 }
 
 #[derive(Debug, FromRow)]
@@ -576,6 +590,25 @@ pub async fn fetch_panel_breakers_conn(
         .map(|r| (r.id, r.name))
         .collect::<HashMap<_, _>>();
 
+    let outlet_loads = sqlx::query_as::<_, BreakerLoadAggRow>(
+        r#"
+        SELECT f.breaker_id AS id,
+               COALESCE(SUM(oa.amps * oa.quantity), 0.0) AS total_amps,
+               COUNT(oa.id) AS item_count
+        FROM outlet_accessories oa
+        JOIN fixtures f ON f.id = oa.fixture_id
+        JOIN breakers b ON b.id = f.breaker_id
+        WHERE b.panel_id = ?
+        GROUP BY f.breaker_id
+        "#,
+    )
+    .bind(&panel.id)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|r| (r.id, (round_amps(r.total_amps), r.item_count)))
+    .collect::<HashMap<_, _>>();
+
     let mut breakers: Vec<BreakerDto> = rows
         .into_iter()
         .map(|b| {
@@ -599,6 +632,8 @@ pub async fn fetch_panel_breakers_conn(
                 .and_then(|tid| target_panel_names.get(tid).cloned());
             let linked_fixture_count = *fixture_counts.get(&b.id).unwrap_or(&0);
             let linked_accessory_count = *accessory_counts.get(&b.id).unwrap_or(&0);
+            let (estimated_load_amps, outlet_accessory_count) =
+                outlet_loads.get(&b.id).copied().unwrap_or((0.0, 0));
 
             BreakerDto {
                 id: b.id,
@@ -625,6 +660,8 @@ pub async fn fetch_panel_breakers_conn(
                 phase_legs: legs.into_iter().collect(),
                 linked_fixture_count,
                 linked_accessory_count,
+                estimated_load_amps,
+                outlet_accessory_count,
                 created_at: b.created_at,
                 updated_at: b.updated_at,
             }
@@ -710,8 +747,41 @@ pub async fn fetch_panel_detail(
         breaker_label: r.breaker_label,
     });
 
-    let placement_inputs: Vec<BreakerPlacementInput> =
-        breakers.iter().map(BreakerDto::to_placement_input).collect();
+    let fixture_type_rows = sqlx::query_as::<_, BreakerFixtureTypeRow>(
+        r#"
+        SELECT DISTINCT f.breaker_id, f.fixture_type
+        FROM fixtures f
+        JOIN breakers b ON b.id = f.breaker_id
+        WHERE b.panel_id = ? AND f.fixture_type IN ('outlet', 'gfci_outlet', 'outlet_240v')
+        "#,
+    )
+    .bind(&panel.id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut outlets_120v: HashSet<String> = HashSet::new();
+    let mut outlets_240v: HashSet<String> = HashSet::new();
+    for row in fixture_type_rows {
+        match outlet_expected_voltage(&row.fixture_type) {
+            Some(120) => {
+                outlets_120v.insert(row.breaker_id);
+            }
+            Some(240) => {
+                outlets_240v.insert(row.breaker_id);
+            }
+            _ => {}
+        }
+    }
+
+    let placement_inputs: Vec<BreakerPlacementInput> = breakers
+        .iter()
+        .map(|b| {
+            let mut input = b.to_placement_input();
+            input.has_120v_outlet_fixtures = outlets_120v.contains(&b.id);
+            input.has_240v_outlet_fixtures = outlets_240v.contains(&b.id);
+            input
+        })
+        .collect();
     let warnings = compute_panel_warnings(&panel.to_validation_config(), &placement_inputs);
 
     Ok(PanelDetailDto {

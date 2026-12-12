@@ -51,6 +51,77 @@ export interface Room {
   updated_at: string;
 }
 
+export type OutletAccessoryCategory =
+  | 'kitchen'
+  | 'living'
+  | 'office'
+  | 'bedroom_bath'
+  | 'climate'
+  | 'laundry'
+  | 'garage'
+  | 'major_240v'
+  | 'other';
+
+export interface OutletAccessory {
+  id: string;
+  fixture_id: string;
+  catalog_key: string | null;
+  name: string;
+  category: OutletAccessoryCategory | string;
+  amps: number;
+  voltage: 120 | 240 | number;
+  quantity: number;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CatalogAccessoryItem {
+  key: string;
+  name: string;
+  category: OutletAccessoryCategory | string;
+  default_amps: number;
+  voltage: 120 | 240;
+  notes: string;
+}
+
+export interface UpsertOutletAccessoryInput {
+  catalog_key?: string | null;
+  name?: string | null;
+  category?: string | null;
+  amps?: number | null;
+  voltage?: number | null;
+  quantity: number;
+  notes: string;
+}
+
+export const OUTLET_ACCESSORY_CATEGORY_LABELS: Record<string, string> = {
+  kitchen: 'Kitchen & Appliances',
+  living: 'Living & Entertainment',
+  office: 'Home Office & Network',
+  bedroom_bath: 'Bedroom & Bath',
+  climate: 'Climate & Air',
+  laundry: 'Laundry & Utility',
+  garage: 'Garage & Workshop',
+  major_240v: 'Major 240V Equipment',
+  other: 'Other / Custom',
+};
+
+export function outletVoltageForType(type: FixtureType): 120 | 240 | null {
+  if (type === 'outlet' || type === 'gfci_outlet') return 120;
+  if (type === 'outlet_240v') return 240;
+  return null;
+}
+
+export function isOutletFixtureType(type: FixtureType): boolean {
+  return outletVoltageForType(type) !== null;
+}
+
+export function formatAmps(amps: number): string {
+  const rounded = Math.round(amps * 100) / 100;
+  return Number.isInteger(rounded) ? `${rounded}` : `${Number(rounded.toFixed(2))}`;
+}
+
 export interface Fixture {
   id: string;
   floor_id: string;
@@ -72,6 +143,8 @@ export interface Fixture {
   x: number;
   y: number;
   notes: string;
+  accessories: OutletAccessory[];
+  total_load_amps: number;
   created_at: string;
   updated_at: string;
 }
