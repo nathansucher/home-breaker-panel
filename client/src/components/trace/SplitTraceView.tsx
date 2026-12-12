@@ -422,7 +422,7 @@ export function SplitTraceView({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setAssignMode((v) => !v)}
@@ -466,6 +466,8 @@ export function SplitTraceView({
             <button
               type="button"
               onClick={() => setShowPrint(true)}
+              aria-label="Print Directory"
+              title="Print Directory"
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
             >
               <Printer className="h-3.5 w-3.5" />
@@ -478,7 +480,7 @@ export function SplitTraceView({
       {/* Desktop Split View / Mobile Switcher */}
       <div className="grid gap-5 lg:grid-cols-2 items-start">
         {/* Left: Panel */}
-        <div className={`${mobilePane === 'panel' ? 'block' : 'hidden'} lg:block space-y-3`}>
+        <div className={`${mobilePane === 'panel' ? 'block' : 'hidden'} min-w-0 lg:block space-y-3`}>
           <div className="flex flex-wrap items-center gap-1.5">
             {panels.map((p) => (
               <button
@@ -514,7 +516,7 @@ export function SplitTraceView({
         </div>
 
         {/* Right: Floor Plan */}
-        <div className={`${mobilePane === 'floor' ? 'block' : 'hidden'} lg:block space-y-3`}>
+        <div className={`${mobilePane === 'floor' ? 'block' : 'hidden'} min-w-0 lg:block space-y-3`}>
           <div className="flex flex-wrap items-center gap-1.5">
             {floors.map((f) => {
               const hitCount = f.fixtures.filter(
@@ -592,7 +594,7 @@ export function SplitTraceView({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label
                   htmlFor="trace-reassign-breaker"
                   className="text-[11px] font-medium text-slate-500 dark:text-slate-400"

@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -53,6 +53,7 @@ import {
 import { AccessoriesDrawer } from '../panel/AccessoriesDrawer';
 import { BreakerEditorModal } from '../panel/BreakerEditorModal';
 import { PanelBoard } from '../panel/PanelBoard';
+import { Modal } from '../ui/Modal';
 import { CutoverConfirmModal } from './CutoverConfirmModal';
 import { CutoverSheetPrint } from './CutoverSheetPrint';
 import { ShoppingListModal } from './ShoppingListModal';
@@ -96,6 +97,7 @@ function sameTargetSet(a: string[], b: string[]): boolean {
 }
 
 export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
+  const electricianNotesId = useId();
   const [upgrades, setUpgrades] = useState<UpgradeSummary[]>([]);
   const [activePanels, setActivePanels] = useState<PanelSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -956,7 +958,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
           {/* Side-by-Side Mapping Workspace */}
           <div className="grid gap-6 xl:grid-cols-2 items-start">
             {/* Left: Source Circuits + Mapping Controls */}
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -1235,10 +1237,11 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium">
+                  <label htmlFor={electricianNotesId} className="mb-1 block text-xs font-medium">
                     Electrician Notes (Entry Direction, Conduit, Utility Pull)
                   </label>
                   <textarea
+                    id={electricianNotesId}
                     rows={2}
                     disabled={Boolean(isLocked)}
                     value={electricianNotes}
@@ -1262,7 +1265,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
             </div>
 
             {/* Right: Planned Target Panel Interactive Designer */}
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold">
                   Target Panel ({detail.target_panel.status}): {detail.target_panel.name}
@@ -1990,6 +1993,8 @@ function CreateUpgradeModal({
   onCreated: (created: UpgradeDetail) => void;
   onClose: () => void;
 }) {
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const [name, setName] = useState('200A Panel Upgrade');
   const [sourcePanelId, setSourcePanelId] = useState(activePanels[0]?.id ?? '');
   const [targetName, setTargetName] = useState('New 200A Main Panel');
@@ -2046,155 +2051,186 @@ function CreateUpgradeModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5">
-            <Zap className="h-5 w-5 text-amber-500" />
-            <h2 className="text-base font-semibold">Plan Panel Upgrade / Swap</h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
+    <Modal
+      titleId={titleId}
+      onClose={onClose}
+      preventClose={saving}
+      maxWidthClass="max-w-lg"
+    >
+      <div className="mb-4 flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <Zap className="h-5 w-5 text-amber-500" />
+          <h2 id={titleId} className="text-base font-semibold">
+            Plan Panel Upgrade / Swap
+          </h2>
+        </div>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        <div>
+          <label htmlFor={`${baseId}-name`} className="mb-1 block text-xs font-medium">
+            Upgrade Plan Name
+          </label>
+          <input
+            id={`${baseId}-name`}
+            type="text"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+          />
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium">Upgrade Plan Name</label>
+            <label htmlFor={`${baseId}-source-panel`} className="mb-1 block text-xs font-medium">
+              Source Panel to Replace
+            </label>
+            <select
+              id={`${baseId}-source-panel`}
+              value={sourcePanelId}
+              onChange={(e) => setSourcePanelId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              {activePanels.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.breaker_style}, {p.total_slots} spaces)
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${baseId}-target-date`} className="mb-1 block text-xs font-medium">
+              Target Date (optional)
+            </label>
             <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              id={`${baseId}-target-date`}
+              type="date"
+              value={targetDate}
+              onChange={(e) => setTargetDate(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
             />
           </div>
+        </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Target Replacement Panel
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium">Source Panel to Replace</label>
+              <label htmlFor={`${baseId}-target-name`} className="mb-1 block text-[11px] font-medium">
+                Panel Name
+              </label>
+              <input
+                id={`${baseId}-target-name`}
+                type="text"
+                required
+                value={targetName}
+                onChange={(e) => setTargetName(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${baseId}-target-mfg`} className="mb-1 block text-[11px] font-medium">
+                Manufacturer / Series
+              </label>
+              <input
+                id={`${baseId}-target-mfg`}
+                type="text"
+                value={targetManufacturer}
+                onChange={(e) => setTargetManufacturer(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <div>
+              <label htmlFor={`${baseId}-target-role`} className="mb-1 block text-[11px] font-medium">
+                Role (NEC 230.85)
+              </label>
               <select
-                value={sourcePanelId}
-                onChange={(e) => setSourcePanelId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                id={`${baseId}-target-role`}
+                value={targetRole}
+                onChange={(e) => setTargetRole(e.target.value as PanelRole)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
               >
-                {activePanels.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.breaker_style}, {p.total_slots} spaces)
-                  </option>
-                ))}
+                <option value="main_service">Main Service</option>
+                <option value="subpanel">Subpanel (Ext Disc)</option>
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Target Date (optional)</label>
+              <label htmlFor={`${baseId}-target-amps`} className="mb-1 block text-[11px] font-medium">
+                Main Amps
+              </label>
               <input
-                type="date"
-                value={targetDate}
-                onChange={(e) => setTargetDate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                id={`${baseId}-target-amps`}
+                type="number"
+                value={targetAmps}
+                onChange={(e) => setTargetAmps(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${baseId}-target-slots`} className="mb-1 block text-[11px] font-medium">
+                Spaces
+              </label>
+              <input
+                id={`${baseId}-target-slots`}
+                type="number"
+                step={2}
+                value={targetSlots}
+                onChange={(e) => setTargetSlots(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
               />
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Target Replacement Panel
-            </div>
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium">Panel Name</label>
-                <input
-                  type="text"
-                  required
-                  value={targetName}
-                  onChange={(e) => setTargetName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium">Manufacturer / Series</label>
-                <input
-                  type="text"
-                  value={targetManufacturer}
-                  onChange={(e) => setTargetManufacturer(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-            </div>
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={plugOnNeutral}
+              onChange={(e) => setPlugOnNeutral(e.target.checked)}
+              className="h-4 w-4"
+            />
+            Plug-On Neutral (PoN) Bus Bar
+          </label>
+        </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium">Role (NEC 230.85)</label>
-                <select
-                  value={targetRole}
-                  onChange={(e) => setTargetRole(e.target.value as PanelRole)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                >
-                  <option value="main_service">Main Service</option>
-                  <option value="subpanel">Subpanel (Ext Disc)</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium">Main Amps</label>
-                <input
-                  type="number"
-                  value={targetAmps}
-                  onChange={(e) => setTargetAmps(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-medium">Spaces</label>
-                <input
-                  type="number"
-                  step={2}
-                  value={targetSlots}
-                  onChange={(e) => setTargetSlots(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-            </div>
-
-            <label className="flex items-center gap-2 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={plugOnNeutral}
-                onChange={(e) => setPlugOnNeutral(e.target.checked)}
-                className="h-4 w-4"
-              />
-              Plug-On Neutral (PoN) Bus Bar
-            </label>
+        {error && (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+            {error}
           </div>
+        )}
 
-          {error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
-              {error}
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs dark:border-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-            >
-              {saving ? 'Creating...' : 'Create Upgrade Plan'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs disabled:opacity-50 dark:border-slate-700"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+          >
+            {saving ? 'Creating...' : 'Create Upgrade Plan'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

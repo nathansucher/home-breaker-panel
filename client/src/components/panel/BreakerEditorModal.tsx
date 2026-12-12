@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useRef, useState } from 'react';
+import { FormEvent, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Trash2, X } from 'lucide-react';
 import { createBreaker, deleteBreaker, updateBreaker } from '../../api/panels';
 import { ApiError } from '../../api/client';
@@ -25,6 +25,7 @@ import {
   detectBreakerGeometryMode,
   formatSlotSummary,
 } from '../../utils/panelGeometry';
+import { Modal } from '../ui/Modal';
 
 interface BreakerEditorModalProps {
   panel: PanelDetail;
@@ -77,6 +78,8 @@ export function BreakerEditorModal({
   onClose,
 }: BreakerEditorModalProps) {
   const isEdit = breaker !== null;
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
   const isSplitColumns = panel.phase_layout === 'split_columns';
 
   const initialMode: BreakerGeometryMode = breaker
@@ -361,35 +364,43 @@ export function BreakerEditorModal({
     !otherPanels.some((p) => p.id === breaker?.target_panel_id);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">
-            {isEdit
-              ? `Edit Circuit: ${breaker.label || `Slot #${anchorSlot}`}`
-              : `Add Circuit at Slot #${anchorSlot}`}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal
+      titleId={titleId}
+      onClose={onClose}
+      preventClose={saving}
+      maxWidthClass="max-w-2xl"
+    >
+      <div className="mb-4 flex items-center justify-between">
+        <h2 id={titleId} className="text-lg font-semibold">
+          {isEdit
+            ? `Edit Circuit: ${breaker.label || `Slot #${anchorSlot}`}`
+            : `Add Circuit at Slot #${anchorSlot}`}
+        </h2>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Slot & Geometry */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium">Breaker Geometry</label>
-                <select
-                  value={geometryMode}
-                  onChange={(e) => handleModeChange(e.target.value as BreakerGeometryMode)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-                >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Slot & Geometry */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor={`${baseId}-geometry`} className="mb-1 block text-xs font-medium">
+                Breaker Geometry
+              </label>
+              <select
+                id={`${baseId}-geometry`}
+                value={geometryMode}
+                onChange={(e) => handleModeChange(e.target.value as BreakerGeometryMode)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              >
                   <option value="1p_full">1-Pole (Full Slot)</option>
                   {isSplitColumns ? (
                     <>
@@ -419,8 +430,11 @@ export function BreakerEditorModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Primary Slot #</label>
+                <label htmlFor={`${baseId}-slot`} className="mb-1 block text-xs font-medium">
+                  Primary Slot #
+                </label>
                 <input
+                  id={`${baseId}-slot`}
                   type="number"
                   min={1}
                   max={panel.total_slots}
@@ -452,8 +466,11 @@ export function BreakerEditorModal({
 
               {geometryMode === 'tandem' ? (
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Tandem Half</label>
+                  <label htmlFor={`${baseId}-tandem-half`} className="mb-1 block text-xs font-medium">
+                    Tandem Half
+                  </label>
                   <select
+                    id={`${baseId}-tandem-half`}
                     value={anchorHalf}
                     onChange={(e) =>
                       applyAnchorSlot(anchorSlot, e.target.value as 'A' | 'B')
@@ -466,8 +483,11 @@ export function BreakerEditorModal({
                 </div>
               ) : geometryMode === 'quad_2p' ? (
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Quad Pattern</label>
+                  <label htmlFor={`${baseId}-quad-pattern`} className="mb-1 block text-xs font-medium">
+                    Quad Pattern
+                  </label>
                   <select
+                    id={`${baseId}-quad-pattern`}
                     value={slots[0]?.half_slot ?? 'B'}
                     onChange={(e) => {
                       const firstHalf = e.target.value as 'A' | 'B';
@@ -488,7 +508,7 @@ export function BreakerEditorModal({
                 </div>
               ) : (
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Claimed Slots</label>
+                  <span className="mb-1 block text-xs font-medium">Claimed Slots</span>
                   <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-mono text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
                     {Array.from(new Set(slots.map((s) => s.slot_number))).join(' & ')}
                   </div>
@@ -646,8 +666,11 @@ export function BreakerEditorModal({
           {/* Label, Amps & Role */}
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium">Circuit Label</label>
+              <label htmlFor={`${baseId}-label`} className="mb-1 block text-xs font-medium">
+                Circuit Label
+              </label>
               <input
+                id={`${baseId}-label`}
                 type="text"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
@@ -657,9 +680,12 @@ export function BreakerEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Amperage</label>
+              <label htmlFor={`${baseId}-amp-preset`} className="mb-1 block text-xs font-medium">
+                Amperage
+              </label>
               <div className="flex gap-1.5">
                 <select
+                  id={`${baseId}-amp-preset`}
                   value={
                     isCustomAmp || !isExactPresetAmp(amperage) ? 'custom' : amperage
                   }
@@ -688,6 +714,7 @@ export function BreakerEditorModal({
                 <input
                   ref={customAmpInputRef}
                   type="number"
+                  aria-label="Custom amperage"
                   min={1}
                   max={1000}
                   disabled={deviceRole === 'blank'}
@@ -702,8 +729,11 @@ export function BreakerEditorModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium">Device Role</label>
+              <label htmlFor={`${baseId}-role`} className="mb-1 block text-xs font-medium">
+                Device Role
+              </label>
               <select
+                id={`${baseId}-role`}
                 value={deviceRole}
                 onChange={(e) => handleDeviceRoleChange(e.target.value as DeviceRole)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -717,8 +747,11 @@ export function BreakerEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Protection Type</label>
+              <label htmlFor={`${baseId}-protection`} className="mb-1 block text-xs font-medium">
+                Protection Type
+              </label>
               <select
+                id={`${baseId}-protection`}
                 value={protectionType}
                 onChange={(e) => setProtectionType(e.target.value as ProtectionType)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -732,9 +765,12 @@ export function BreakerEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Category &amp; Color</label>
+              <label htmlFor={`${baseId}-category`} className="mb-1 block text-xs font-medium">
+                Category &amp; Color
+              </label>
               <div className="flex gap-1.5">
                 <select
+                  id={`${baseId}-category`}
                   value={category}
                   onChange={(e) => handleCategoryChange(e.target.value)}
                   className="flex-1 rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -747,6 +783,7 @@ export function BreakerEditorModal({
                 </select>
                 <input
                   type="color"
+                  aria-label="Circuit color"
                   value={color}
                   onChange={(e) => setColor(e.target.value)}
                   className="h-9 w-9 cursor-pointer rounded-lg border border-slate-300 bg-transparent p-0.5 dark:border-slate-700"
@@ -757,10 +794,11 @@ export function BreakerEditorModal({
 
           {deviceRole === 'subpanel_feeder' && (
             <div>
-              <label className="mb-1 block text-xs font-medium">
+              <label htmlFor={`${baseId}-target-panel`} className="mb-1 block text-xs font-medium">
                 Fed Subpanel
               </label>
               <select
+                id={`${baseId}-target-panel`}
                 value={targetPanelId}
                 onChange={(e) => setTargetPanelId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -788,8 +826,11 @@ export function BreakerEditorModal({
             </div>
             <div className="grid gap-3 sm:grid-cols-4">
               <div>
-                <label className="mb-1 block text-xs font-medium">Voltage</label>
+                <label htmlFor={`${baseId}-voltage`} className="mb-1 block text-xs font-medium">
+                  Voltage
+                </label>
                 <select
+                  id={`${baseId}-voltage`}
                   value={circuitVoltage}
                   disabled={deviceRole === 'blank'}
                   onChange={(e) => setCircuitVoltage(e.target.value)}
@@ -803,8 +844,11 @@ export function BreakerEditorModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Wire Gauge</label>
+                <label htmlFor={`${baseId}-wire-gauge`} className="mb-1 block text-xs font-medium">
+                  Wire Gauge
+                </label>
                 <select
+                  id={`${baseId}-wire-gauge`}
                   value={wireGauge}
                   disabled={deviceRole === 'blank'}
                   onChange={(e) => {
@@ -823,8 +867,11 @@ export function BreakerEditorModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Conductor</label>
+                <label htmlFor={`${baseId}-conductor`} className="mb-1 block text-xs font-medium">
+                  Conductor
+                </label>
                 <select
+                  id={`${baseId}-conductor`}
                   value={conductorMaterial}
                   onChange={(e) =>
                     setConductorMaterial(e.target.value as ConductorMaterial)
@@ -839,8 +886,11 @@ export function BreakerEditorModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Ground Wire</label>
+                <label htmlFor={`${baseId}-ground`} className="mb-1 block text-xs font-medium">
+                  Ground Wire
+                </label>
                 <select
+                  id={`${baseId}-ground`}
                   value={isGrounded}
                   onChange={(e) => setIsGrounded(e.target.value as GroundedState)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -854,10 +904,11 @@ export function BreakerEditorModal({
 
             <div className="mt-3 grid gap-3 sm:grid-cols-2 items-center">
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label htmlFor={`${baseId}-mwbc`} className="mb-1 block text-xs font-medium">
                   MWBC Handle-Tie Group (optional)
                 </label>
                 <input
+                  id={`${baseId}-mwbc`}
                   type="text"
                   value={handleTieGroup}
                   onChange={(e) => setHandleTieGroup(e.target.value)}
@@ -891,8 +942,11 @@ export function BreakerEditorModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium">Notes</label>
+            <label htmlFor={`${baseId}-notes`} className="mb-1 block text-xs font-medium">
+              Notes
+            </label>
             <textarea
+              id={`${baseId}-notes`}
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -942,8 +996,9 @@ export function BreakerEditorModal({
             {isEdit && !confirmDelete ? (
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete
@@ -955,8 +1010,9 @@ export function BreakerEditorModal({
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={saving}
                 onClick={onClose}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
@@ -970,7 +1026,6 @@ export function BreakerEditorModal({
             </div>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }
