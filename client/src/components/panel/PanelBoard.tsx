@@ -121,11 +121,11 @@ export function PanelBoard({
               <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 {roleBadge}
               </span>
-              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                 {isPushmatic ? 'Bulldog Pushmatic' : 'Toggle'} · {busLabel}
               </span>
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
               {[
                 panel.location && `Location: ${panel.location}`,
                 panel.main_amperage ? `${panel.main_amperage}A` : null,
@@ -144,7 +144,7 @@ export function PanelBoard({
             <button
               type="button"
               onClick={() => onJumpToPanel(panel.fed_by!.panel_id)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-xs font-medium text-sky-600 hover:bg-sky-500/20 dark:text-sky-300"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
             >
               <Cpu className="h-3.5 w-3.5" />
               Fed from {panel.fed_by.panel_name}
@@ -165,7 +165,7 @@ export function PanelBoard({
                 <div className="text-[11px] font-bold uppercase tracking-wider">
                   Main Breaker
                 </div>
-                <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                <div className="text-xs font-semibold text-amber-700 dark:text-amber-400">
                   {panel.main_amperage ? `${panel.main_amperage}A` : 'Main'} · {panel.voltage}
                 </div>
               </div>
@@ -201,7 +201,7 @@ export function PanelBoard({
                     {section.title}
                   </span>
                   {section.key === 'lower' && hoveredLowerMain && (
-                    <span className="text-[11px] font-semibold text-amber-500">
+                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                       De-energized by Lower-Bus Main
                     </span>
                   )}
@@ -400,7 +400,7 @@ function RowBackdrop({
         <span>{slotNum}</span>
         <span
           className={`text-[9px] font-bold ${
-            leg === 'L1' ? 'text-sky-600 dark:text-sky-400' : 'text-rose-600 dark:text-rose-400'
+            leg === 'L1' ? 'text-sky-700 dark:text-sky-400' : 'text-rose-700 dark:text-rose-400'
           }`}
         >
           {leg}
@@ -419,7 +419,7 @@ function RowBackdrop({
         return (
           <div
             style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 2` }}
-            className="flex items-center justify-center rounded-lg border border-dashed border-slate-300/80 bg-white/30 px-2 text-xs text-slate-400 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500 min-h-[52px]"
+            className="flex items-center justify-center rounded-lg border border-dashed border-slate-300/80 bg-white/30 px-2 text-xs text-slate-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500 min-h-[52px]"
           >
             <span className="text-[11px]">Empty #{slotNum}</span>
           </div>
@@ -430,7 +430,7 @@ function RowBackdrop({
           type="button"
           onClick={() => onClickEmptySlot(slotNum, 'A', sectionKey)}
           style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 2` }}
-          className="group flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white/50 px-2 text-xs text-slate-400 transition hover:border-amber-500/70 hover:bg-amber-500/10 hover:text-amber-500 dark:border-slate-700/80 dark:bg-slate-900/50 dark:text-slate-500 min-h-[52px]"
+          className="group flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white/50 px-2 text-xs text-slate-500 transition hover:border-amber-500/70 hover:bg-amber-500/10 hover:text-amber-700 dark:border-slate-700/80 dark:bg-slate-900/50 dark:text-slate-500 dark:hover:text-amber-400 min-h-[52px]"
           title={`Add breaker at slot ${slotNum}`}
         >
           <Plus className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
@@ -447,14 +447,14 @@ function RowBackdrop({
               type="button"
               onClick={() => onClickEmptySlot(slotNum, 'A', sectionKey)}
               style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 1` }}
-              className="flex cursor-pointer items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-white/40 text-[10px] text-slate-400 hover:border-amber-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-900/40"
+              className="flex cursor-pointer items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-white/40 text-[10px] text-slate-500 hover:border-amber-500 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-500 dark:hover:text-amber-400"
             >
               <Plus className="h-3 w-3" /> {slotNum}A
             </button>
           ) : (
             <div
               style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart} / span 1` }}
-              className="flex items-center justify-center rounded-md border border-dashed border-slate-300/80 bg-white/30 text-[10px] text-slate-400 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500"
+              className="flex items-center justify-center rounded-md border border-dashed border-slate-300/80 bg-white/30 text-[10px] text-slate-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500"
             >
               {slotNum}A
             </div>
@@ -465,14 +465,14 @@ function RowBackdrop({
               type="button"
               onClick={() => onClickEmptySlot(slotNum, 'B', sectionKey)}
               style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart + 1} / span 1` }}
-              className="flex cursor-pointer items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-white/40 text-[10px] text-slate-400 hover:border-amber-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-900/40"
+              className="flex cursor-pointer items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-white/40 text-[10px] text-slate-500 hover:border-amber-500 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-500 dark:hover:text-amber-400"
             >
               <Plus className="h-3 w-3" /> {slotNum}B
             </button>
           ) : (
             <div
               style={{ gridColumn: `${colStart} / span 1`, gridRow: `${subStart + 1} / span 1` }}
-              className="flex items-center justify-center rounded-md border border-dashed border-slate-300/80 bg-white/30 text-[10px] text-slate-400 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500"
+              className="flex items-center justify-center rounded-md border border-dashed border-slate-300/80 bg-white/30 text-[10px] text-slate-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-slate-500"
             >
               {slotNum}B
             </div>
@@ -579,7 +579,7 @@ function BreakerCard({
       style={{ gridColumn, gridRow }}
       className={`relative flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition select-none ${
         isBlank
-          ? 'border-slate-300 bg-slate-200/80 text-slate-500 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-400'
+          ? 'border-slate-300 bg-slate-200/80 text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-400'
           : isSpare
             ? 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300'
             : isLowerMain
@@ -642,7 +642,7 @@ function BreakerCard({
           <div className="text-xs font-bold tabular-nums">
             {isBlank ? 'BLANK' : breaker.amperage ? `${breaker.amperage}A` : '—'}
           </div>
-          <div className="text-[9px] text-slate-500 dark:text-slate-400">
+          <div className="text-[9px] text-slate-600 dark:text-slate-400">
             {breaker.poles}P · #{slotText}
           </div>
         </div>
@@ -654,40 +654,40 @@ function BreakerCard({
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
             {breaker.protection_type !== 'standard' && (
-              <span className="rounded-sm bg-sky-500/15 px-1 py-0.2 text-[9px] font-bold uppercase text-sky-600 dark:text-sky-300">
+              <span className="rounded-sm bg-sky-500/15 px-1 py-0.2 text-[9px] font-bold uppercase text-sky-700 dark:text-sky-300">
                 {breaker.protection_type}
               </span>
             )}
             {isLowerMain && (
-              <span className="rounded-sm bg-amber-500/20 px-1 text-[9px] font-bold uppercase text-amber-700 dark:text-amber-300">
+              <span className="rounded-sm bg-amber-500/20 px-1 text-[9px] font-bold uppercase text-amber-800 dark:text-amber-300">
                 Lower Bus Main
               </span>
             )}
             {isSpd && (
-              <span className="inline-flex items-center gap-0.5 rounded-sm bg-emerald-500/15 px-1 text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-300">
+              <span className="inline-flex items-center gap-0.5 rounded-sm bg-emerald-500/15 px-1 text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
                 <ShieldCheck className="h-2.5 w-2.5" /> SPD
               </span>
             )}
             {breaker.device_role === 'generator_interlock' && (
-              <span className="inline-flex items-center gap-0.5 rounded-sm bg-orange-500/15 px-1 text-[9px] font-bold uppercase text-orange-600 dark:text-orange-300">
+              <span className="inline-flex items-center gap-0.5 rounded-sm bg-orange-500/15 px-1 text-[9px] font-bold uppercase text-orange-700 dark:text-orange-300">
                 <ShieldAlert className="h-2.5 w-2.5" /> Interlock
               </span>
             )}
             {breaker.is_generator_backed && (
               <span
-                className="inline-flex items-center gap-0.5 rounded-sm bg-emerald-500/15 px-1 text-[9px] font-semibold text-emerald-600 dark:text-emerald-300"
+                className="inline-flex items-center gap-0.5 rounded-sm bg-emerald-500/15 px-1 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300"
                 title="Generator backed"
               >
                 <Flame className="h-2.5 w-2.5" /> Gen
               </span>
             )}
             {breaker.handle_tie_group && (
-              <span className="rounded-sm bg-purple-500/15 px-1 text-[9px] font-semibold text-purple-600 dark:text-purple-300">
+              <span className="rounded-sm bg-purple-500/15 px-1 text-[9px] font-semibold text-purple-700 dark:text-purple-300">
                 MWBC: {breaker.handle_tie_group}
               </span>
             )}
             {breaker.wire_gauge && (
-              <span className="text-[9px] text-slate-500 dark:text-slate-400">
+              <span className="text-[9px] text-slate-600 dark:text-slate-400">
                 {breaker.wire_gauge}
               </span>
             )}
@@ -698,7 +698,7 @@ function BreakerCard({
                   e.stopPropagation();
                   onJumpToPanel?.(breaker.target_panel_id!);
                 }}
-                className="pointer-events-auto relative z-10 inline-flex items-center gap-0.5 rounded-sm bg-indigo-500/15 px-1 text-[9px] font-semibold text-indigo-600 hover:bg-indigo-500/25 dark:text-indigo-300"
+                className="pointer-events-auto relative z-10 inline-flex items-center gap-0.5 rounded-sm bg-indigo-500/15 px-1 text-[9px] font-semibold text-indigo-700 hover:bg-indigo-500/25 dark:text-indigo-300"
               >
                 <Zap className="h-2.5 w-2.5" />
                 {breaker.target_panel_name || 'Subpanel'}
@@ -723,8 +723,8 @@ function BreakerCard({
             }}
             className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide transition ${
               breaker.is_on
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-300'
-                : 'border-red-500/40 bg-red-500/15 text-red-600 hover:bg-red-500/25 dark:text-red-300'
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300'
+                : 'border-red-500/40 bg-red-500/15 text-red-700 hover:bg-red-500/25 dark:text-red-300'
             }`}
           >
             {breaker.is_on ? 'ON' : 'OFF'}
@@ -732,7 +732,7 @@ function BreakerCard({
         )}
         {warnings.length > 0 && (
           <span
-            className="text-amber-500"
+            className="text-amber-600 dark:text-amber-500"
             title={warnings.map((w) => w.message).join('\n')}
           >
             <AlertTriangle className="h-3.5 w-3.5" />
