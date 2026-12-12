@@ -1,4 +1,12 @@
-import { MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   FIXTURE_TYPE_META,
   Fixture,
@@ -8,13 +16,24 @@ import {
 } from '../../types/floor';
 import { safeHexColor } from '../../utils/color';
 import {
+  computeClampedRoomLabelPos,
+  computeFixtureLabelPlacements,
   dedupePolygonPoints,
+  hasPolygonSelfIntersection,
   isValidPolygon,
   polygonBounds,
   snapToGrid,
 } from '../../utils/floorGeometry';
 
-export type FloorToolMode = 'select' | 'draw_room' | 'draw_polygon' | 'place_pin';
+export type FloorToolMode =
+  | 'select'
+  | 'pan'
+  | 'draw_room'
+  | 'draw_polygon'
+  | 'place_pin';
+
+export const MIN_CANVAS_ZOOM = 0.25;
+export const MAX_CANVAS_ZOOM = 3.0;
 
 interface FloorCanvasProps {
   floor: FloorDetail;
@@ -25,6 +44,11 @@ interface FloorCanvasProps {
   unassignedOnly: boolean;
   generatorOnly: boolean;
   zoom: number;
+  fitToContainer?: boolean;
+  fitNonce?: number;
+  onZoomChange?: (zoom: number) => void;
+  banner?: ReactNode;
+  containerClassName?: string;
   selectedRoomId: string | null;
   selectedFixtureId: string | null;
   highlightedBreakerId?: string | null;
@@ -46,6 +70,13 @@ interface FloorCanvasProps {
 }
 
 type DragState =
+  | {
+      kind: 'pan';
+      startClientX: number;
+      startClientY: number;
+      startScrollLeft: number;
+      startScrollTop: number;
+    }
   | {
       kind: 'move_room';
       room: Room;
@@ -113,6 +144,11 @@ export function FloorCanvas({
   unassignedOnly,
   generatorOnly,
   zoom,
+  fitToContainer = false,
+  fitNonce = 0,
+  onZoomChange,
+  banner,
+  containerClassName,
   selectedRoomId,
   selectedFixtureId,
   highlightedBreakerId,
@@ -128,12 +164,23 @@ export function FloorCanvas({
   onPlacePin,
   onMoveFixture,
 }: FloorCanvasProps) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<DragState>(null);
   const dragRef = useRef<DragState>(null);
   const [polyDraft, setPolyDraft] = useState<Point2D[]>([]);
   const [polyError, setPolyError] = useState<string | null>(null);
   const [cursorPt, setCursorPt] = useState<Point2D | null>(null);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const pendingScrollAnchorRef = useRef<{
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+  const lastFitNonceRef = useRef(0);
+  const isPointerOverCanvasRef = useRef(false);
 
   const callbacksRef = useRef({
     onCreateRectRoom,
@@ -151,6 +198,8 @@ export function FloorCanvas({
     setDrag(next);
   }
 
+  const isPanActive = !fitToContainer && (toolMode === 'pan' || spaceHeld);
+
   useEffect(() => {
     setPolyDraft([]);
     setPolyError(null);
@@ -161,6 +210,152 @@ export function FloorCanvas({
     setDrag(null);
   }, [floor.id, readOnly]);
 
+  // Escape cancels in-progress polygon drawing cleanly
+  useEffect(() => {
+    if (toolMode !== 'draw_polygon' || polyDraft.length === 0) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPolyDraft([]);
+        setPolyError(null);
+        setCursorPt(null);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [toolMode, polyDraft.length]);
+
+  // Space+drag temporary pan when not in responsive fitToContainer mode
+  useEffect(() => {
+    if (fitToContainer) {
+      setSpaceHeld(false);
+      return;
+    }
+
+    function isTextInputTarget(target: EventTarget | null): boolean {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target.isContentEditable
+      );
+    }
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.code !== 'Space') return;
+      if (isTextInputTarget(e.target)) return;
+      if (
+        (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) &&
+        !isPointerOverCanvasRef.current
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (!e.repeat) setSpaceHeld(true);
+    }
+
+    function handleKeyUp(e: KeyboardEvent) {
+      if (e.code !== 'Space') return;
+      if (
+        isPointerOverCanvasRef.current &&
+        (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)
+      ) {
+        e.preventDefault();
+      }
+      setSpaceHeld(false);
+    }
+
+    function handleBlur() {
+      setSpaceHeld(false);
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [fitToContainer]);
+
+  // Ctrl/Cmd + wheel smooth zoom anchored under the cursor without hijacking regular scroll
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp || fitToContainer || !onZoomChange) return;
+
+    function handleWheel(e: WheelEvent) {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+
+      const prevZoom = zoomRef.current;
+      const rawFactor = Math.exp(-e.deltaY * 0.0025);
+      const clampedFactor = Math.min(1.25, Math.max(0.8, rawFactor));
+      const nextZoom = Math.min(
+        MAX_CANVAS_ZOOM,
+        Math.max(MIN_CANVAS_ZOOM, Number((prevZoom * clampedFactor).toFixed(3)))
+      );
+      if (nextZoom === prevZoom) return;
+
+      const rect = vp!.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left;
+      const offsetY = e.clientY - rect.top;
+      const ratio = nextZoom / prevZoom;
+      const pad = 12; // matches p-3 wrapper padding
+      pendingScrollAnchorRef.current = {
+        scrollLeft: (vp!.scrollLeft + offsetX - pad) * ratio + pad - offsetX,
+        scrollTop: (vp!.scrollTop + offsetY - pad) * ratio + pad - offsetY,
+      };
+      onZoomChange!(nextZoom);
+    }
+
+    vp.addEventListener('wheel', handleWheel, { passive: false });
+    return () => vp.removeEventListener('wheel', handleWheel);
+  }, [fitToContainer, onZoomChange]);
+
+  useLayoutEffect(() => {
+    const anchor = pendingScrollAnchorRef.current;
+    const vp = viewportRef.current;
+    if (anchor && vp) {
+      pendingScrollAnchorRef.current = null;
+      vp.scrollLeft = Math.max(0, anchor.scrollLeft);
+      vp.scrollTop = Math.max(0, anchor.scrollTop);
+    }
+  }, [zoom]);
+
+  // Fit-to-viewport calculation triggered explicitly by parent fitNonce
+  useEffect(() => {
+    if (
+      fitToContainer ||
+      !onZoomChange ||
+      !fitNonce ||
+      fitNonce === lastFitNonceRef.current
+    ) {
+      return;
+    }
+    lastFitNonceRef.current = fitNonce;
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    const availW = Math.max(160, vp.clientWidth - 28);
+    // Use the 75vh max-height budget rather than vp.clientHeight, which shrinks when zoomed out.
+    const maxViewportH = Math.round(window.innerHeight * 0.75);
+    const availH = Math.max(160, Math.max(vp.clientHeight, maxViewportH) - 28);
+    const fitZoom = Math.min(
+      availW / floor.canvas_width,
+      availH / floor.canvas_height
+    );
+    const clamped = Math.min(
+      MAX_CANVAS_ZOOM,
+      Math.max(MIN_CANVAS_ZOOM, Number(fitZoom.toFixed(3)))
+    );
+    onZoomChange(clamped);
+    vp.scrollLeft = 0;
+    vp.scrollTop = 0;
+  }, [fitNonce, fitToContainer, floor.canvas_width, floor.canvas_height, onZoomChange]);
+
   const isDragging = drag !== null;
 
   useLayoutEffect(() => {
@@ -168,8 +363,19 @@ export function FloorCanvas({
 
     function handleWindowMouseMove(e: MouseEvent) {
       const active = dragRef.current;
+      if (!active) return;
+
+      if (active.kind === 'pan') {
+        const vp = viewportRef.current;
+        if (vp) {
+          vp.scrollLeft = active.startScrollLeft - (e.clientX - active.startClientX);
+          vp.scrollTop = active.startScrollTop - (e.clientY - active.startClientY);
+        }
+        return;
+      }
+
       const svg = svgRef.current;
-      if (!active || !svg) return;
+      if (!svg) return;
 
       const pt = clientToSvgPoint(
         svg,
@@ -322,16 +528,40 @@ export function FloorCanvas({
   function finishPolygon(draft: Point2D[]) {
     const clean = dedupePolygonPoints(draft);
     if (!isValidPolygon(clean)) {
-      setPolyError('Need at least 3 non-collinear points to form a room.');
+      setPolyError(
+        hasPolygonSelfIntersection(clean)
+          ? 'Polygon edges cannot intersect.'
+          : 'Need at least 3 non-collinear points to form a room.'
+      );
       return;
     }
     setPolyError(null);
     onCreatePolygonRoom(clean);
     setPolyDraft([]);
+    setCursorPt(null);
+  }
+
+  function startPanDrag(e: ReactMouseEvent<HTMLElement | SVGElement>) {
+    const vp = viewportRef.current;
+    e.preventDefault();
+    startDrag({
+      kind: 'pan',
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startScrollLeft: vp?.scrollLeft ?? 0,
+      startScrollTop: vp?.scrollTop ?? 0,
+    });
   }
 
   function handleCanvasMouseDown(e: ReactMouseEvent<SVGSVGElement>) {
     if (e.button !== 0) return;
+
+    if (isPanActive) {
+      e.stopPropagation();
+      startPanDrag(e);
+      return;
+    }
+
     const pt = getSvgPoint(e, true);
 
     if (readOnly || toolMode === 'select') {
@@ -372,12 +602,16 @@ export function FloorCanvas({
   }
 
   function handleCanvasMouseMove(e: ReactMouseEvent<SVGSVGElement>) {
-    if (dragRef.current || readOnly || toolMode !== 'draw_polygon') return;
+    if (dragRef.current || readOnly || toolMode !== 'draw_polygon' || isPanActive) {
+      return;
+    }
     setCursorPt(getSvgPoint(e, true));
   }
 
   function handleCanvasDoubleClick() {
-    if (readOnly || toolMode !== 'draw_polygon' || polyDraft.length === 0) return;
+    if (readOnly || toolMode !== 'draw_polygon' || polyDraft.length === 0 || isPanActive) {
+      return;
+    }
     finishPolygon(polyDraft);
   }
 
@@ -390,47 +624,204 @@ export function FloorCanvas({
         ) ?? null
       : null;
 
+  const draftClean = useMemo(() => dedupePolygonPoints(polyDraft), [polyDraft]);
+  const draftSelfIntersects = useMemo(
+    () => draftClean.length >= 3 && hasPolygonSelfIntersection(draftClean),
+    [draftClean]
+  );
+  const canFinishPoly = useMemo(
+    () => draftClean.length >= 3 && isValidPolygon(draftClean),
+    [draftClean]
+  );
+
+  const roomEntries = useMemo(() => {
+    return floor.rooms.map((room) => {
+      const movingThis = drag?.kind === 'move_room' && drag.room.id === room.id;
+      const resizingThis = drag?.kind === 'resize_room' && drag.room.id === room.id;
+      const draggingVertexThis =
+        drag?.kind === 'drag_vertex' && drag.room.id === room.id;
+
+      const dx = movingThis ? drag.currDx : 0;
+      const dy = movingThis ? drag.currDy : 0;
+      const drawX = room.x + dx;
+      const drawY = room.y + dy;
+      const drawW = resizingThis ? drag.currW : room.width;
+      const drawH = resizingThis ? drag.currH : room.height;
+
+      const activePoints = draggingVertexThis
+        ? drag.points
+        : room.points
+          ? room.points.map((p) => ({ x: p.x + dx, y: p.y + dy }))
+          : null;
+
+      const centerX = activePoints
+        ? activePoints.reduce((s, p) => s + p.x, 0) / activePoints.length
+        : drawX + drawW / 2;
+      const centerY = activePoints
+        ? activePoints.reduce((s, p) => s + p.y, 0) / activePoints.length
+        : drawY + drawH / 2;
+
+      const labelBox = computeClampedRoomLabelPos(
+        room.name,
+        centerX,
+        centerY,
+        floor.canvas_width,
+        floor.canvas_height
+      );
+
+      return {
+        room,
+        drawX,
+        drawY,
+        drawW,
+        drawH,
+        activePoints,
+        labelBox,
+      };
+    });
+  }, [floor.rooms, floor.canvas_width, floor.canvas_height, drag]);
+
+  const draggingFixtureId = drag?.kind === 'move_fixture' ? drag.fixture.id : null;
+  const draggingFixtureX = drag?.kind === 'move_fixture' ? drag.x : undefined;
+  const draggingFixtureY = drag?.kind === 'move_fixture' ? drag.y : undefined;
+
+  const fixturePlacements = useMemo(
+    () =>
+      computeFixtureLabelPlacements(
+        floor.fixtures,
+        roomEntries.map((r) => r.labelBox),
+        floor.canvas_width,
+        floor.canvas_height,
+        draggingFixtureId,
+        draggingFixtureX,
+        draggingFixtureY
+      ),
+    [
+      floor.fixtures,
+      roomEntries,
+      floor.canvas_width,
+      floor.canvas_height,
+      draggingFixtureId,
+      draggingFixtureX,
+      draggingFixtureY,
+    ]
+  );
+
+  const svgCursorClass =
+    drag?.kind === 'pan'
+      ? 'cursor-grabbing'
+      : isPanActive
+        ? 'cursor-grab'
+        : readOnly
+          ? 'cursor-default'
+          : toolMode === 'place_pin' ||
+              toolMode === 'draw_room' ||
+              toolMode === 'draw_polygon'
+            ? 'cursor-crosshair'
+            : 'cursor-default';
+
   return (
-    <div className="relative overflow-auto rounded-2xl border border-slate-300 bg-slate-900 shadow-inner dark:border-slate-800">
+    <div
+      ref={viewportRef}
+      onMouseEnter={() => {
+        isPointerOverCanvasRef.current = true;
+      }}
+      onMouseLeave={() => {
+        isPointerOverCanvasRef.current = false;
+      }}
+      onMouseDown={(e) => {
+        if (!isPanActive || e.button !== 0) return;
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest('button, a, input, select, textarea')
+        ) {
+          return;
+        }
+        startPanDrag(e);
+      }}
+      className={`relative rounded-2xl border bg-slate-900 shadow-inner ${
+        fitToContainer ? 'overflow-hidden' : 'overflow-auto max-h-[75vh]'
+      } ${containerClassName ?? 'border-slate-300 dark:border-slate-800'}`}
+    >
+      {banner}
+
       {toolMode === 'draw_polygon' && polyDraft.length > 0 && (
-        <div className="sticky top-2 left-2 z-20 mx-2 mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-slate-950/90 px-3 py-1.5 text-xs text-amber-300">
+        <div className="sticky top-2 left-2 z-20 mx-2 mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-slate-950/90 px-3 py-1.5 text-xs text-amber-300 shadow-lg">
           <span>
-            Polygon: {polyDraft.length} points. Click start point or double-click to finish.
+            Polygon: {polyDraft.length} {polyDraft.length === 1 ? 'point' : 'points'}.
+            {polyDraft.length < 3
+              ? ` Add ${3 - polyDraft.length} more.`
+              : canFinishPoly
+                ? ' Click start point, double-click, or press Finish.'
+                : ''}
           </span>
+          {polyDraft.length >= 3 && !canFinishPoly && !polyError && (
+            <span className="font-medium text-red-400">
+              {draftSelfIntersects
+                ? 'Edges cannot cross each other.'
+                : 'Enclose a larger non-collinear area.'}
+            </span>
+          )}
           {polyError && (
             <span className="font-medium text-red-400">{polyError}</span>
           )}
           <button
             type="button"
             onClick={() => {
+              setPolyError(null);
+              setPolyDraft((prev) => prev.slice(0, -1));
+            }}
+            className="rounded-sm bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-700"
+          >
+            Undo Point
+          </button>
+          <button
+            type="button"
+            disabled={!canFinishPoly}
+            onClick={() => finishPolygon(polyDraft)}
+            className="rounded-sm bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Finish
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setPolyDraft([]);
               setPolyError(null);
+              setCursorPt(null);
             }}
-            className="rounded-sm bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
+            title="Cancel polygon drawing (Esc)"
+            className="rounded-sm bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
           >
-            Cancel
+            Cancel (Esc)
           </button>
         </div>
       )}
 
       <div
-        className="p-3 inline-block min-w-full"
-        style={{
-          width: `${Math.round(floor.canvas_width * zoom)}px`,
-        }}
+        className={fitToContainer ? 'p-2.5 w-full' : 'p-3'}
+        style={
+          fitToContainer
+            ? undefined
+            : {
+                width: 'max-content',
+                minWidth: '100%',
+              }
+        }
       >
         <svg
           ref={svgRef}
           viewBox={`0 0 ${floor.canvas_width} ${floor.canvas_height}`}
-          className={`w-full h-auto rounded-xl border border-slate-700 bg-slate-950 select-none ${
-            readOnly
-              ? 'cursor-default'
-              : toolMode === 'place_pin' ||
-                  toolMode === 'draw_room' ||
-                  toolMode === 'draw_polygon'
-                ? 'cursor-crosshair'
-                : 'cursor-default'
-          }`}
+          style={
+            fitToContainer
+              ? undefined
+              : {
+                  width: `${Math.round(floor.canvas_width * zoom)}px`,
+                }
+          }
+          className={`block ${
+            fitToContainer ? 'w-full' : 'mx-auto'
+          } h-auto rounded-xl border border-slate-700 bg-slate-950 select-none ${svgCursorClass}`}
           onMouseDown={handleCanvasMouseDown}
           onMouseMove={handleCanvasMouseMove}
           onDoubleClick={handleCanvasDoubleClick}
@@ -487,36 +878,10 @@ export function FloorCanvas({
           )}
 
           {/* Rooms */}
-          {floor.rooms.map((room) => {
+          {roomEntries.map(({ room, drawX, drawY, drawW, drawH, activePoints, labelBox }) => {
             const isSelected =
               room.id === selectedRoomId ||
               (highlightedRoomIds?.has(room.id) ?? false);
-            const movingThis =
-              drag?.kind === 'move_room' && drag.room.id === room.id;
-            const resizingThis =
-              drag?.kind === 'resize_room' && drag.room.id === room.id;
-            const draggingVertexThis =
-              drag?.kind === 'drag_vertex' && drag.room.id === room.id;
-
-            const dx = movingThis ? drag.currDx : 0;
-            const dy = movingThis ? drag.currDy : 0;
-            const drawX = room.x + dx;
-            const drawY = room.y + dy;
-            const drawW = resizingThis ? drag.currW : room.width;
-            const drawH = resizingThis ? drag.currH : room.height;
-
-            const activePoints = draggingVertexThis
-              ? drag.points
-              : room.points
-                ? room.points.map((p) => ({ x: p.x + dx, y: p.y + dy }))
-                : null;
-
-            const centerX = activePoints
-              ? activePoints.reduce((s, p) => s + p.x, 0) / activePoints.length
-              : drawX + drawW / 2;
-            const centerY = activePoints
-              ? activePoints.reduce((s, p) => s + p.y, 0) / activePoints.length
-              : drawY + drawH / 2;
 
             return (
               <g key={room.id}>
@@ -527,9 +892,15 @@ export function FloorCanvas({
                     fillOpacity={0.32}
                     stroke={isSelected ? '#fbbf24' : '#94a3b8'}
                     strokeWidth={isSelected ? 3 : 2}
-                    className={readOnly ? 'cursor-pointer' : 'cursor-move'}
+                    className={
+                      isPanActive
+                        ? 'cursor-grab'
+                        : readOnly
+                          ? 'cursor-pointer'
+                          : 'cursor-move'
+                    }
                     onMouseDown={(e) => {
-                      if (e.button !== 0 || toolMode !== 'select') return;
+                      if (e.button !== 0 || toolMode !== 'select' || isPanActive) return;
                       e.stopPropagation();
                       onSelectFixture(null);
                       onSelectRoom(room);
@@ -547,7 +918,7 @@ export function FloorCanvas({
                       }
                     }}
                     onDoubleClick={(e) => {
-                      if (toolMode !== 'select') return;
+                      if (toolMode !== 'select' || isPanActive) return;
                       e.stopPropagation();
                       onEditRoom(room);
                     }}
@@ -563,9 +934,15 @@ export function FloorCanvas({
                     fillOpacity={0.32}
                     stroke={isSelected ? '#fbbf24' : '#94a3b8'}
                     strokeWidth={isSelected ? 3 : 2}
-                    className={readOnly ? 'cursor-pointer' : 'cursor-move'}
+                    className={
+                      isPanActive
+                        ? 'cursor-grab'
+                        : readOnly
+                          ? 'cursor-pointer'
+                          : 'cursor-move'
+                    }
                     onMouseDown={(e) => {
-                      if (e.button !== 0 || toolMode !== 'select') return;
+                      if (e.button !== 0 || toolMode !== 'select' || isPanActive) return;
                       e.stopPropagation();
                       onSelectFixture(null);
                       onSelectRoom(room);
@@ -583,7 +960,7 @@ export function FloorCanvas({
                       }
                     }}
                     onDoubleClick={(e) => {
-                      if (toolMode !== 'select') return;
+                      if (toolMode !== 'select' || isPanActive) return;
                       e.stopPropagation();
                       onEditRoom(room);
                     }}
@@ -591,20 +968,26 @@ export function FloorCanvas({
                 )}
 
                 <text
-                  x={centerX}
-                  y={centerY}
+                  x={labelBox.x}
+                  y={labelBox.y}
                   textAnchor="middle"
                   dominantBaseline="middle"
                   fill="#e2e8f0"
                   fontSize="14"
                   fontWeight="600"
-                  style={{ pointerEvents: 'none' }}
+                  style={{
+                    pointerEvents: 'none',
+                    paintOrder: 'stroke',
+                    stroke: '#0f172a',
+                    strokeWidth: 3,
+                    strokeLinejoin: 'round',
+                  }}
                 >
                   {room.name}
                 </text>
 
                 {/* Resize handle for selected rectangle room */}
-                {isSelected && !readOnly && !activePoints && toolMode === 'select' && (
+                {isSelected && !readOnly && !activePoints && toolMode === 'select' && !isPanActive && (
                   <rect
                     x={drawX + drawW - 7}
                     y={drawY + drawH - 7}
@@ -636,6 +1019,7 @@ export function FloorCanvas({
                   !readOnly &&
                   activePoints &&
                   toolMode === 'select' &&
+                  !isPanActive &&
                   activePoints.map((pt, idx) => (
                     <circle
                       key={idx}
@@ -743,14 +1127,33 @@ export function FloorCanvas({
               generatorOnly && !fix.breaker_is_generator_backed;
             const dimmed = hiddenByUnassigned || hiddenByGen;
 
+            const badgeText = fix.breaker_slots_summary
+              ? `#${fix.breaker_slots_summary}`
+              : null;
+            const badgeWidth = badgeText
+              ? Math.max(20, Math.ceil(badgeText.length * 5.2 + 8))
+              : 0;
+            const labelPlacement = fixturePlacements.get(fix.id) ?? {
+              label: fix.name,
+              dx: 0,
+              dy: 25,
+              pillWidth: Math.max(28, fix.name.length * 5.8 + 10),
+            };
+
             return (
               <g
                 key={fix.id}
                 transform={`translate(${fx}, ${fy})`}
                 opacity={dimmed ? 0.2 : 1}
-                className={readOnly ? 'cursor-pointer' : 'cursor-grab'}
+                className={
+                  isPanActive
+                    ? 'cursor-grab'
+                    : readOnly
+                      ? 'cursor-pointer'
+                      : 'cursor-grab'
+                }
                 onMouseDown={(e) => {
-                  if (e.button !== 0 || toolMode !== 'select') return;
+                  if (e.button !== 0 || toolMode !== 'select' || isPanActive) return;
                   e.stopPropagation();
                   onSelectRoom(null);
                   onSelectFixture(fix);
@@ -764,11 +1167,12 @@ export function FloorCanvas({
                   }
                 }}
                 onDoubleClick={(e) => {
-                  if (toolMode !== 'select') return;
+                  if (toolMode !== 'select' || isPanActive) return;
                   e.stopPropagation();
                   onEditFixture(fix);
                 }}
               >
+                <title>{fix.name}</title>
                 {(isSelected || isHighlighted) && (
                   <circle
                     r={21}
@@ -794,13 +1198,13 @@ export function FloorCanvas({
                   {meta.short}
                 </text>
 
-                {/* Breaker slot badge */}
-                {fix.breaker_slots_summary && (
-                  <g transform="translate(11, -13)">
+                {/* Dynamically sized breaker slot badge */}
+                {badgeText && (
+                  <g transform="translate(8, -14)">
                     <rect
-                      x={-10}
+                      x={0}
                       y={-7}
-                      width={22}
+                      width={badgeWidth}
                       height={14}
                       rx={4}
                       fill={safeHexColor(fix.breaker_color, '#1e293b')}
@@ -808,15 +1212,15 @@ export function FloorCanvas({
                       strokeWidth={1}
                     />
                     <text
-                      x={1}
-                      y={1}
+                      x={badgeWidth / 2}
+                      y={0.5}
                       textAnchor="middle"
                       dominantBaseline="middle"
                       fill="#ffffff"
                       fontSize="8"
                       fontWeight="700"
                     >
-                      #{fix.breaker_slots_summary}
+                      {badgeText}
                     </text>
                   </g>
                 )}
@@ -833,15 +1237,33 @@ export function FloorCanvas({
                   />
                 )}
 
-                <text
-                  y={24}
-                  textAnchor="middle"
-                  fill="#cbd5e1"
-                  fontSize="10"
-                  fontWeight="500"
+                {/* De-cluttered fixture label pill */}
+                <g
+                  transform={`translate(${labelPlacement.dx}, ${labelPlacement.dy})`}
+                  style={{ pointerEvents: 'none' }}
                 >
-                  {fix.name}
-                </text>
+                  <rect
+                    x={-labelPlacement.pillWidth / 2}
+                    y={-7}
+                    width={labelPlacement.pillWidth}
+                    height={14}
+                    rx={3.5}
+                    fill="#0f172a"
+                    fillOpacity={0.82}
+                    stroke="#1e293b"
+                    strokeWidth={0.6}
+                  />
+                  <text
+                    y={0.5}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    fill="#cbd5e1"
+                    fontSize="10"
+                    fontWeight="500"
+                  >
+                    {labelPlacement.label}
+                  </text>
+                </g>
               </g>
             );
           })}
