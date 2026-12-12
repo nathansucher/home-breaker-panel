@@ -84,6 +84,54 @@ type DragState =
     }
   | null;
 
+const SHORT_HEX_RE = /^#([0-9a-fA-F]{3})$/;
+const FULL_HEX_RE = /^#([0-9a-fA-F]{6})$/;
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const trimmed = hex.trim();
+  const shortMatch = SHORT_HEX_RE.exec(trimmed);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split('');
+    return [
+      Number.parseInt(r + r, 16),
+      Number.parseInt(g + g, 16),
+      Number.parseInt(b + b, 16),
+    ];
+  }
+  const fullMatch = FULL_HEX_RE.exec(trimmed);
+  if (fullMatch) {
+    const val = fullMatch[1];
+    return [
+      Number.parseInt(val.slice(0, 2), 16),
+      Number.parseInt(val.slice(2, 4), 16),
+      Number.parseInt(val.slice(4, 6), 16),
+    ];
+  }
+  return null;
+}
+
+function linearizeChannel(channel8Bit: number): number {
+  const srgb = channel8Bit / 255;
+  return srgb <= 0.03928
+    ? srgb / 12.92
+    : Math.pow((srgb + 0.055) / 1.055, 2.4);
+}
+
+/**
+ * Choose dark (#0f172a) or light (#ffffff) foreground text using WCAG relative luminance.
+ */
+function getBadgeTextColor(bgHex: string): '#0f172a' | '#ffffff' {
+  const rgb = parseHexRgb(bgHex);
+  if (!rgb) return '#ffffff';
+  const [r, g, b] = rgb;
+  const lum =
+    0.2126 * linearizeChannel(r) +
+    0.7152 * linearizeChannel(g) +
+    0.0722 * linearizeChannel(b);
+  // Crossover between WCAG contrast vs #0f172a (L ≈ 0.0088) and #ffffff (L = 1.0)
+  return lum > 0.198 ? '#0f172a' : '#ffffff';
+}
+
 function clientToSvgPoint(
   svg: SVGSVGElement | null,
   clientX: number,
@@ -391,14 +439,14 @@ export function FloorCanvas({
       : null;
 
   return (
-    <div className="relative overflow-auto rounded-2xl border border-slate-300 bg-slate-900 shadow-inner dark:border-slate-800">
+    <div className="relative overflow-auto rounded-2xl border border-slate-300 bg-slate-100 shadow-inner dark:border-slate-800 dark:bg-slate-900">
       {toolMode === 'draw_polygon' && polyDraft.length > 0 && (
-        <div className="sticky top-2 left-2 z-20 mx-2 mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-slate-950/90 px-3 py-1.5 text-xs text-amber-300">
+        <div className="sticky top-2 left-2 z-20 mx-2 mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-white/95 px-3 py-1.5 text-xs text-amber-800 shadow-xs dark:bg-slate-950/90 dark:text-amber-300">
           <span>
             Polygon: {polyDraft.length} points. Click start point or double-click to finish.
           </span>
           {polyError && (
-            <span className="font-medium text-red-400">{polyError}</span>
+            <span className="font-medium text-red-600 dark:text-red-400">{polyError}</span>
           )}
           <button
             type="button"
@@ -406,7 +454,7 @@ export function FloorCanvas({
               setPolyDraft([]);
               setPolyError(null);
             }}
-            className="rounded-sm bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
+            className="rounded-sm bg-slate-200 px-1.5 py-0.5 text-[11px] text-slate-700 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
             Cancel
           </button>
@@ -422,7 +470,8 @@ export function FloorCanvas({
         <svg
           ref={svgRef}
           viewBox={`0 0 ${floor.canvas_width} ${floor.canvas_height}`}
-          className={`w-full h-auto rounded-xl border border-slate-700 bg-slate-950 select-none ${
+          style={{ backgroundColor: 'var(--hbp-canvas-bg)' }}
+          className={`w-full h-auto rounded-xl border border-slate-300 select-none dark:border-slate-700 ${
             readOnly
               ? 'cursor-default'
               : toolMode === 'place_pin' ||
@@ -445,7 +494,7 @@ export function FloorCanvas({
               <path
                 d="M 20 0 L 0 0 0 20"
                 fill="none"
-                stroke="#1e293b"
+                stroke="var(--hbp-canvas-grid)"
                 strokeWidth="1"
               />
             </pattern>
@@ -458,7 +507,7 @@ export function FloorCanvas({
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--hbp-canvas-gfci)" />
             </marker>
           </defs>
 
@@ -524,8 +573,8 @@ export function FloorCanvas({
                   <polygon
                     points={activePoints.map((p) => `${p.x},${p.y}`).join(' ')}
                     fill={safeHexColor(room.color, '#334155')}
-                    fillOpacity={0.32}
-                    stroke={isSelected ? '#fbbf24' : '#94a3b8'}
+                    style={{ fillOpacity: 'var(--hbp-canvas-room-opacity)' }}
+                    stroke={isSelected ? 'var(--hbp-canvas-selection)' : 'var(--hbp-canvas-room-stroke)'}
                     strokeWidth={isSelected ? 3 : 2}
                     className={readOnly ? 'cursor-pointer' : 'cursor-move'}
                     onMouseDown={(e) => {
@@ -560,8 +609,8 @@ export function FloorCanvas({
                     height={drawH}
                     rx={4}
                     fill={safeHexColor(room.color, '#334155')}
-                    fillOpacity={0.32}
-                    stroke={isSelected ? '#fbbf24' : '#94a3b8'}
+                    style={{ fillOpacity: 'var(--hbp-canvas-room-opacity)' }}
+                    stroke={isSelected ? 'var(--hbp-canvas-selection)' : 'var(--hbp-canvas-room-stroke)'}
                     strokeWidth={isSelected ? 3 : 2}
                     className={readOnly ? 'cursor-pointer' : 'cursor-move'}
                     onMouseDown={(e) => {
@@ -595,7 +644,7 @@ export function FloorCanvas({
                   y={centerY}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fill="#e2e8f0"
+                  fill="var(--hbp-canvas-room-text)"
                   fontSize="14"
                   fontWeight="600"
                   style={{ pointerEvents: 'none' }}
@@ -611,8 +660,8 @@ export function FloorCanvas({
                     width={14}
                     height={14}
                     rx={2}
-                    fill="#fbbf24"
-                    stroke="#0f172a"
+                    fill="var(--hbp-canvas-selection)"
+                    stroke="var(--hbp-canvas-handle-stroke)"
                     strokeWidth={2}
                     className="cursor-nwse-resize"
                     onMouseDown={(e) => {
@@ -642,8 +691,8 @@ export function FloorCanvas({
                       cx={pt.x}
                       cy={pt.y}
                       r={6}
-                      fill="#fbbf24"
-                      stroke="#0f172a"
+                      fill="var(--hbp-canvas-selection)"
+                      stroke="var(--hbp-canvas-handle-stroke)"
                       strokeWidth={2}
                       className="cursor-grab"
                       onMouseDown={(e) => {
@@ -671,7 +720,7 @@ export function FloorCanvas({
               height={Math.abs(drag.curr.y - drag.start.y)}
               fill="#f59e0b"
               fillOpacity={0.2}
-              stroke="#fbbf24"
+              stroke="var(--hbp-canvas-selection)"
               strokeDasharray="6 4"
               strokeWidth={2}
             />
@@ -688,7 +737,7 @@ export function FloorCanvas({
                   .map((p) => `${p.x},${p.y}`)
                   .join(' ')}
                 fill="none"
-                stroke="#fbbf24"
+                stroke="var(--hbp-canvas-selection)"
                 strokeWidth={2.5}
                 strokeDasharray="6 4"
               />
@@ -698,8 +747,8 @@ export function FloorCanvas({
                   cx={p.x}
                   cy={p.y}
                   r={i === 0 ? 7 : 4}
-                  fill={i === 0 ? '#10b981' : '#fbbf24'}
-                  stroke="#0f172a"
+                  fill={i === 0 ? 'var(--hbp-canvas-poly-start)' : 'var(--hbp-canvas-selection)'}
+                  stroke="var(--hbp-canvas-handle-stroke)"
                   strokeWidth={1.5}
                 />
               ))}
@@ -713,7 +762,7 @@ export function FloorCanvas({
               y1={selectedFixture.y}
               x2={upstreamGfci.x}
               y2={upstreamGfci.y}
-              stroke="#22d3ee"
+              stroke="var(--hbp-canvas-gfci)"
               strokeWidth={2.5}
               strokeDasharray="6 4"
               markerEnd="url(#gfci-arrow)"
@@ -742,6 +791,8 @@ export function FloorCanvas({
             const hiddenByGen =
               generatorOnly && !fix.breaker_is_generator_backed;
             const dimmed = hiddenByUnassigned || hiddenByGen;
+            const badgeFill = safeHexColor(fix.breaker_color, '#1e293b');
+            const badgeTextColor = getBadgeTextColor(badgeFill);
 
             return (
               <g
@@ -773,13 +824,13 @@ export function FloorCanvas({
                   <circle
                     r={21}
                     fill="none"
-                    stroke="#fbbf24"
+                    stroke="var(--hbp-canvas-selection)"
                     strokeWidth={3}
                   />
                 )}
                 <circle
                   r={14}
-                  fill="#0f172a"
+                  fill="var(--hbp-canvas-pin-fill)"
                   stroke={pinColor}
                   strokeWidth={3}
                 />
@@ -787,7 +838,7 @@ export function FloorCanvas({
                   y={1}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fill="#f8fafc"
+                  fill="var(--hbp-canvas-pin-text)"
                   fontSize="8.5"
                   fontWeight="700"
                 >
@@ -803,8 +854,8 @@ export function FloorCanvas({
                       width={22}
                       height={14}
                       rx={4}
-                      fill={safeHexColor(fix.breaker_color, '#1e293b')}
-                      stroke="#0f172a"
+                      fill={badgeFill}
+                      stroke="var(--hbp-canvas-badge-stroke)"
                       strokeWidth={1}
                     />
                     <text
@@ -812,7 +863,7 @@ export function FloorCanvas({
                       y={1}
                       textAnchor="middle"
                       dominantBaseline="middle"
-                      fill="#ffffff"
+                      fill={badgeTextColor}
                       fontSize="8"
                       fontWeight="700"
                     >
@@ -828,7 +879,7 @@ export function FloorCanvas({
                     cy={-11}
                     r={4.5}
                     fill="#f59e0b"
-                    stroke="#0f172a"
+                    stroke="var(--hbp-canvas-handle-stroke)"
                     strokeWidth={1.5}
                   />
                 )}
@@ -836,7 +887,7 @@ export function FloorCanvas({
                 <text
                   y={24}
                   textAnchor="middle"
-                  fill="#cbd5e1"
+                  fill="var(--hbp-canvas-label-text)"
                   fontSize="10"
                   fontWeight="500"
                 >

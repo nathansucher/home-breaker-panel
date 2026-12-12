@@ -749,7 +749,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
 
   if (loading) {
     return (
-      <div className="py-12 text-center text-sm text-slate-400">
+      <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
         Loading panel upgrade plans...
       </div>
     );
@@ -775,7 +775,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                 onClick={() => selectUpgrade(u.id)}
                 className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   active
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                 }`}
               >
@@ -784,10 +784,10 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                 <span
                   className={`rounded-sm px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                     u.status === 'completed'
-                      ? 'bg-emerald-500/20 text-emerald-500'
+                      ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400'
                       : u.status === 'cancelled'
-                        ? 'bg-slate-500/20 text-slate-400'
-                        : 'bg-amber-500/20 text-amber-500'
+                        ? 'bg-slate-500/20 text-slate-700 dark:text-slate-300'
+                        : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
                   }`}
                 >
                   {u.status}
@@ -855,7 +855,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                 type="button"
                 disabled={deletingUpgrade || flushingBeforeOpen || autoMapping}
                 onClick={() => setConfirmDeleteUpgrade(true)}
-                className="rounded-xl border border-red-500/30 p-2 text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                className="rounded-xl border border-red-500/30 p-2 text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
                 title="Delete Upgrade Plan"
                 aria-label="Delete Upgrade Plan"
               >
@@ -897,16 +897,16 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
       )}
 
       {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-500">
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-400">
           {error}
         </div>
       )}
 
       {!detail ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900">
-          <ArrowLeftRight className="mx-auto mb-3 h-10 w-10 text-amber-500/80" />
+          <ArrowLeftRight className="mx-auto mb-3 h-10 w-10 text-amber-600/80 dark:text-amber-500/80" />
           <h2 className="text-base font-semibold mb-1">No Panel Upgrade Plans Yet</h2>
-          <p className="mx-auto mb-5 max-w-md text-xs text-slate-500 dark:text-slate-400">
+          <p className="mx-auto mb-5 max-w-md text-xs text-slate-600 dark:text-slate-400">
             Plan a swap from an existing panel (like a Bulldog Pushmatic split-bus) to a modern 200A load center—with side-by-side mapping, BOM, cutover sheet, and atomic fixture remapping.
           </p>
           <button
@@ -925,8 +925,8 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
         <>
           {/* Drift & Swap Warnings */}
           {detail.unmapped_source_breaker_ids.length > 0 && !isLocked && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-500" />
               <span>
                 <strong>{detail.unmapped_source_breaker_ids.length}</strong> source circuit(s) are unmapped. Map or retire every live circuit before executing cutover.
               </span>
@@ -935,7 +935,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
 
           {detail.warnings.length > 0 && (
             <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Swap Guardrails &amp; Warnings ({detail.warnings.length})
               </div>
               {detail.warnings.map((w, i) => (
@@ -943,8 +943,8 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                   key={i}
                   className={`rounded-lg px-2.5 py-1.5 text-xs ${
                     w.severity === 'warning'
-                      ? 'bg-amber-500/10 text-amber-600 dark:text-amber-300'
-                      : 'bg-sky-500/10 text-sky-600 dark:text-sky-300'
+                      ? 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                      : 'bg-sky-500/10 text-sky-700 dark:text-sky-300'
                   }`}
                 >
                   {w.message}
@@ -963,7 +963,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                     <h3 className="text-sm font-semibold">
                       Source: {detail.source_panel.name}
                     </h3>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
                       Map each live circuit to a breaker in {detail.target_panel.name} or mark retired.
                     </p>
                   </div>
@@ -978,8 +978,8 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                       }}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
                         unmappedOnly
-                          ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
                       }`}
                     >
                       <Filter className="h-3 w-3" />
@@ -995,7 +995,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                         disabled={autoMapping || deletingUpgrade || unmappedSourceCount === 0}
                         onClick={() => void handleAutoMap()}
                         title="Match existing unmapped target breakers or clone remaining source circuits onto open target slots"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-600 hover:bg-amber-500/25 disabled:opacity-40 dark:text-amber-300"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/25 disabled:opacity-40 dark:text-amber-300"
                       >
                         <Copy className="h-3 w-3" />
                         {autoMapping ? 'Auto-mapping...' : 'Clone / Auto-map'}
@@ -1029,7 +1029,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                     <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
                       {unmappedOnly && nonBlankSourceBreakers.length > 0 ? (
                         <>
-                          <p className="mb-2 font-medium text-emerald-600 dark:text-emerald-400">
+                          <p className="mb-2 font-medium text-emerald-700 dark:text-emerald-400">
                             All {nonBlankSourceBreakers.length} source circuit(s) are mapped!
                           </p>
                           <button
@@ -1064,7 +1064,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
               {/* Carry Over Existing Accessories */}
               {detail.source_panel.accessories.length > 0 && !isLocked && (
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
                     Carry Over Existing Accessories
                   </h3>
                   <div className="space-y-2">
@@ -1082,7 +1082,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                             type="button"
                             disabled={already}
                             onClick={() => handleCarryOverAccessory(acc.id)}
-                            className="rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-500 hover:bg-amber-500/25 disabled:opacity-40"
+                            className="rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/25 disabled:opacity-40 dark:text-amber-400"
                           >
                             {already ? 'Carried Over' : '+ Carry Over'}
                           </button>
@@ -1099,7 +1099,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                   <h3 className="text-sm font-semibold mb-1">
                     Split-Circuit Fixture Assignments ({detail.split_fixtures.length})
                   </h3>
-                  <p className="text-[11px] text-slate-500 mb-3">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mb-3">
                     Assign every floor-plan fixture on a split circuit to its new target breaker before cutover.
                   </p>
                   <div className="space-y-2">
@@ -1110,7 +1110,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
                       >
                         <div>
                           <span className="font-semibold">{sf.fixture_name}</span>
-                          <span className="ml-2 text-[11px] text-slate-500">
+                          <span className="ml-2 text-[11px] text-slate-600 dark:text-slate-400">
                             {sf.floor_name}
                             {sf.room_name ? ` · ${sf.room_name}` : ''} (from {sf.source_breaker_label})
                           </span>
@@ -1161,19 +1161,19 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
               <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold">
-                    <ClipboardCheck className="h-4 w-4 text-amber-500" />
+                    <ClipboardCheck className="h-4 w-4 text-amber-600 dark:text-amber-500" />
                     NEC Pre-Swap Code Checklist
                   </div>
                   {!isLocked && (
                     <div className="flex items-center gap-2">
                       {savingMeta ? (
-                        <span className="text-[11px] text-slate-400">Saving...</span>
+                        <span className="text-[11px] text-slate-600 dark:text-slate-400">Saving...</span>
                       ) : isMetaDirty ? (
-                        <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                        <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
                           Unsaved changes
                         </span>
                       ) : metaSaveStatus === 'saved' ? (
-                        <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                        <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                           Saved
                         </span>
                       ) : null}
@@ -1624,27 +1624,27 @@ function SourceBreakerMappingRow({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono font-bold text-amber-500">
+          <span className="font-mono font-bold text-amber-700 dark:text-amber-400">
             #{formatSlotSummary(sourceBreaker.slots)}
           </span>
           <span className="font-semibold">
             {sourceBreaker.label || 'Unnamed Circuit'}
           </span>
-          <span className="text-slate-500">
+          <span className="text-slate-600 dark:text-slate-400">
             ({sourceBreaker.amperage ?? '—'}A {sourceBreaker.poles}P)
           </span>
           {sourceBreaker.handle_tie_group && (
-            <span className="rounded-sm bg-purple-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-purple-400">
+            <span className="rounded-sm bg-purple-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-purple-700 dark:text-purple-300">
               MWBC: {sourceBreaker.handle_tie_group}
             </span>
           )}
           {sourceBreaker.conductor_material === 'aluminum' && (
-            <span className="rounded-sm bg-amber-500/20 px-1.5 text-[10px] font-bold text-amber-400">
+            <span className="rounded-sm bg-amber-500/20 px-1.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
               AL
             </span>
           )}
           {sourceBreaker.is_grounded === 'no' && (
-            <span className="rounded-sm bg-slate-500/20 px-1.5 text-[10px] text-slate-400">
+            <span className="rounded-sm bg-slate-500/20 px-1.5 text-[10px] text-slate-700 dark:text-slate-300">
               2-Wire
             </span>
           )}
@@ -1652,18 +1652,18 @@ function SourceBreakerMappingRow({
 
         <div className="flex items-center gap-1.5">
           {!locked && saving && (
-            <span className="text-[10px] text-slate-400">Saving...</span>
+            <span className="text-[10px] text-slate-600 dark:text-slate-400">Saving...</span>
           )}
           {!locked && !saving && isRowDirty && (
-            <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
+            <span className="text-[10px] font-medium text-amber-700 dark:text-amber-400">
               Unsaved
             </span>
           )}
           <span
             className={`rounded-sm px-1.5 py-0.5 text-[10px] font-bold uppercase ${
               isMapped
-                ? 'bg-emerald-500/15 text-emerald-500'
-                : 'bg-amber-500/20 text-amber-500'
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
             }`}
           >
             {isMapped ? existing[0].action : 'Unmapped'}
@@ -1709,7 +1709,7 @@ function SourceBreakerMappingRow({
           </select>
 
           {action === 'retire' ? (
-            <div className="text-[11px] italic text-slate-500">
+            <div className="text-[11px] italic text-slate-600 dark:text-slate-400">
               Circuit will be decommissioned on cutover
             </div>
           ) : action === 'split' ? (
@@ -1760,7 +1760,7 @@ function SourceBreakerMappingRow({
               type="button"
               disabled={saving || !isRowDirty || (action !== 'retire' && targetIds.length === 0)}
               onClick={() => void saveMapping(action, targetIds, cutoverNotes)}
-              className="rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-500 hover:bg-amber-500/30 disabled:opacity-40"
+              className="rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/30 disabled:opacity-40 dark:text-amber-300"
             >
               Save
             </button>
@@ -1769,7 +1769,7 @@ function SourceBreakerMappingRow({
                 type="button"
                 disabled={saving}
                 onClick={() => void clearMapping()}
-                className="rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] text-slate-400 hover:text-red-400 dark:border-slate-700"
+                className="rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] text-slate-600 hover:text-red-600 dark:border-slate-700 dark:text-slate-400 dark:hover:text-red-400"
               >
                 Unmap
               </button>
@@ -1779,7 +1779,7 @@ function SourceBreakerMappingRow({
       )}
 
       {hasIncompleteMappedRow && (
-        <div className="text-[11px] text-amber-600 dark:text-amber-400">
+        <div className="text-[11px] text-amber-700 dark:text-amber-400">
           Select a target breaker or click Unmap to save.
         </div>
       )}
@@ -1860,7 +1860,7 @@ function SplitTargetPicker({
 
   if (targetChoices.length === 0) {
     return (
-      <span className="text-[11px] text-slate-400">
+      <span className="text-[11px] text-slate-600 dark:text-slate-400">
         Add breakers to target panel first
       </span>
     );
@@ -1885,7 +1885,7 @@ function SplitTargetPicker({
         {selectedBreakers.map((tb) => (
           <span
             key={tb.id}
-            className="inline-flex items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-300"
+            className="inline-flex items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-800 dark:text-amber-300"
           >
             <span>
               #{formatSlotSummary(tb.slots)} {tb.label || 'Unnamed'}
@@ -1922,20 +1922,20 @@ function SplitTargetPicker({
       {open && (
         <div className="absolute left-0 top-full z-30 mt-1 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
           <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-950">
-            <Search className="h-3 w-3 text-slate-400" />
+            <Search className="h-3 w-3 text-slate-500 dark:text-slate-400" />
             <input
               type="text"
               autoFocus
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               placeholder="Filter by slot or label..."
-              className="w-full bg-transparent text-[11px] outline-none placeholder:text-slate-400"
+              className="w-full bg-transparent text-[11px] outline-none placeholder:text-slate-500 dark:placeholder:text-slate-400"
             />
           </div>
 
           <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
             {filteredChoices.length === 0 ? (
-              <p className="py-3 text-center text-[11px] text-slate-400">
+              <p className="py-3 text-center text-[11px] text-slate-600 dark:text-slate-400">
                 No matching target breakers.
               </p>
             ) : (
@@ -1946,7 +1946,7 @@ function SplitTargetPicker({
                     key={tb.id}
                     className={`flex items-center gap-2 rounded-lg px-2 py-1 text-[11px] cursor-pointer ${
                       checked
-                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                         : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
@@ -2050,14 +2050,14 @@ function CreateUpgradeModal({
       <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
-            <Zap className="h-5 w-5 text-amber-500" />
+            <Zap className="h-5 w-5 text-amber-600 dark:text-amber-500" />
             <h2 className="text-base font-semibold">Plan Panel Upgrade / Swap</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
           </button>
@@ -2102,7 +2102,7 @@ function CreateUpgradeModal({
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               Target Replacement Panel
             </div>
             <div className="grid gap-2.5 sm:grid-cols-2">
@@ -2172,7 +2172,7 @@ function CreateUpgradeModal({
           </div>
 
           {error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-400">
               {error}
             </div>
           )}
