@@ -17,6 +17,9 @@
   --hbp-canvas-pin-text: #0f172a;
   --hbp-canvas-badge-stroke: #334155;
   --hbp-canvas-label-text: #1e293b;
+  --hbp-canvas-load-fill: #fef3c7;
+  --hbp-canvas-load-stroke: #d97706;
+  --hbp-canvas-load-text: #92400e;
 }
 
 .dark {
@@ -34,6 +37,9 @@
   --hbp-canvas-pin-text: #f8fafc;
   --hbp-canvas-badge-stroke: #0f172a;
   --hbp-canvas-label-text: #cbd5e1;
+  --hbp-canvas-load-fill: #0f172a;
+  --hbp-canvas-load-stroke: #f59e0b;
+  --hbp-canvas-load-text: #fbbf24;
 }
 
 @layer base {

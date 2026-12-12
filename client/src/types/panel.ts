@@ -1,3 +1,5 @@
+import { OutletAccessory } from './floor';
+
 export type PanelStatus = 'active' | 'planned' | 'archived';
 export type PanelRole = 'main_service' | 'subpanel' | 'meter_main';
 export type BusType = 'main_breaker' | 'main_lug' | 'split_bus';
@@ -102,8 +104,56 @@ export interface Breaker {
   phase_legs: ('L1' | 'L2')[];
   linked_fixture_count: number;
   linked_accessory_count: number;
+  estimated_load_amps: number;
+  outlet_accessory_count: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface BreakerFixtureLoad {
+  fixture_id: string;
+  fixture_name: string;
+  fixture_type: string;
+  room_name: string | null;
+  floor_name: string;
+  total_load_amps: number;
+  accessories: OutletAccessory[];
+}
+
+export interface BreakerLoadsResponse {
+  breaker_id: string;
+  estimated_load_amps: number;
+  outlet_accessory_count: number;
+  fixtures: BreakerFixtureLoad[];
+}
+
+export interface CircuitLoadStatus {
+  pct: number | null;
+  level: 'none' | 'ok' | 'high' | 'overload';
+}
+
+export function getCircuitLoadStatus(
+  loadAmps: number,
+  breakerAmps: number | null
+): CircuitLoadStatus {
+  const load = Math.round(loadAmps * 100) / 100;
+  if (load <= 0) {
+    return { pct: breakerAmps && breakerAmps > 0 ? 0 : null, level: 'none' };
+  }
+  if (!breakerAmps || breakerAmps <= 0) {
+    return { pct: null, level: 'ok' };
+  }
+  let pct = Math.round((load / breakerAmps) * 100);
+  const limit80 = Math.round(breakerAmps * 0.8 * 100) / 100;
+  if (load > breakerAmps) {
+    if (pct <= 100) pct = 101;
+    return { pct, level: 'overload' };
+  }
+  if (load > limit80) {
+    if (pct <= 80) pct = 81;
+    return { pct, level: 'high' };
+  }
+  return { pct, level: 'ok' };
 }
 
 export interface PanelAccessory {
