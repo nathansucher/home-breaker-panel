@@ -1,5 +1,6 @@
 import { KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Cpu, Layers, MapPin, Search, Wrench, X } from 'lucide-react';
+import { useDialogBehavior } from '../ui/Modal';
 import {
   SearchAccessoryHit,
   SearchBreakerHit,
@@ -41,6 +42,8 @@ export function SearchPalette({
   const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const { dialogRef, handleBackdropPointerDown, handleBackdropClick } =
+    useDialogBehavior({ onClose });
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -68,14 +71,6 @@ export function SearchPalette({
       clearTimeout(timer);
     };
   }, [query]);
-
-  useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose]);
 
   const flatItems = useMemo<FlatSearchItem[]>(() => {
     if (!results) return [];
@@ -148,11 +143,16 @@ export function SearchPalette({
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 pt-16 px-4 backdrop-blur-xs"
-      onClick={onClose}
+      onPointerDown={handleBackdropPointerDown}
+      onClick={handleBackdropClick}
     >
       <div
-        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
-        onClick={(e) => e.stopPropagation()}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search"
+        tabIndex={-1}
+        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl outline-none dark:border-slate-700 dark:bg-slate-900"
         onKeyDown={handleContainerKeyDown}
       >
         <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
@@ -167,6 +167,7 @@ export function SearchPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search panels, breakers, outlets, rooms, surge protectors..."
+            aria-label="Search panels, breakers, fixtures, rooms, and accessories"
             className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
           />
           <button

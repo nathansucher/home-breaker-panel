@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -13,6 +13,7 @@ import {
   importBackup,
 } from '../../api/searchAndBackup';
 import { ApiError } from '../../api/client';
+import { Modal } from '../ui/Modal';
 
 interface BackupModalProps {
   onRestored: () => void;
@@ -20,6 +21,7 @@ interface BackupModalProps {
 }
 
 export function BackupModal({ onRestored, onClose }: BackupModalProps) {
+  const titleId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<BackupImportResponse | null>(null);
@@ -55,22 +57,24 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Archive className="h-5 w-5 text-amber-500" />
-            <h2 className="text-base font-semibold">Backup &amp; Restore</h2>
-          </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
+    <Modal titleId={titleId} onClose={onClose} preventClose={busy} maxWidthClass="max-w-lg">
+      <div className="mb-4 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Archive className="h-5 w-5 text-amber-500" />
+          <h2 id={titleId} className="text-base font-semibold">
+            Backup &amp; Restore
+          </h2>
         </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
@@ -172,7 +176,6 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

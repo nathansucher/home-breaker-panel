@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useState } from 'react';
+import { ChangeEvent, FormEvent, useId, useState } from 'react';
 import { Trash2, Upload, X } from 'lucide-react';
 import {
   createPanel,
@@ -18,6 +18,7 @@ import {
   PhaseLayout,
   UpsertPanelInput,
 } from '../../types/panel';
+import { Modal } from '../ui/Modal';
 
 interface PanelEditorModalProps {
   panel: PanelDetail | null;
@@ -35,6 +36,8 @@ export function PanelEditorModal({
   onClose,
 }: PanelEditorModalProps) {
   const isEdit = panel !== null;
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
 
   const [name, setName] = useState(panel?.name ?? 'Main Panel');
   const [location, setLocation] = useState(panel?.location ?? '');
@@ -246,21 +249,26 @@ export function PanelEditorModal({
     panel?.breakers.reduce((sum, b) => sum + b.linked_fixture_count, 0) ?? 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">
-            {isEdit ? `Edit Panel: ${panel.name}` : 'Add Electrical Panel'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal
+      titleId={titleId}
+      onClose={onClose}
+      preventClose={isBusy}
+      maxWidthClass="max-w-2xl"
+    >
+      <div className="mb-4 flex items-center justify-between">
+        <h2 id={titleId} className="text-lg font-semibold">
+          {isEdit ? `Edit Panel: ${panel.name}` : 'Add Electrical Panel'}
+        </h2>
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
         {!isEdit && (
           <div className="mb-5">
@@ -290,8 +298,11 @@ export function PanelEditorModal({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium">Panel Name</label>
+              <label htmlFor={`${baseId}-name`} className="mb-1 block text-xs font-medium">
+                Panel Name
+              </label>
               <input
+                id={`${baseId}-name`}
                 type="text"
                 required
                 value={name}
@@ -300,8 +311,11 @@ export function PanelEditorModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Physical Location</label>
+              <label htmlFor={`${baseId}-location`} className="mb-1 block text-xs font-medium">
+                Physical Location
+              </label>
               <input
+                id={`${baseId}-location`}
                 type="text"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
@@ -313,8 +327,11 @@ export function PanelEditorModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium">Panel Role</label>
+              <label htmlFor={`${baseId}-role`} className="mb-1 block text-xs font-medium">
+                Panel Role
+              </label>
               <select
+                id={`${baseId}-role`}
                 value={panelRole}
                 onChange={(e) => setPanelRole(e.target.value as PanelRole)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -326,8 +343,11 @@ export function PanelEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Bus Architecture</label>
+              <label htmlFor={`${baseId}-bus`} className="mb-1 block text-xs font-medium">
+                Bus Architecture
+              </label>
               <select
+                id={`${baseId}-bus`}
                 value={busType}
                 onChange={(e) => handleBusTypeChange(e.target.value as BusType)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -339,8 +359,11 @@ export function PanelEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Breaker Style</label>
+              <label htmlFor={`${baseId}-style`} className="mb-1 block text-xs font-medium">
+                Breaker Style
+              </label>
               <select
+                id={`${baseId}-style`}
                 value={breakerStyle}
                 onChange={(e) => handleBreakerStyleChange(e.target.value as BreakerStyle)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -353,8 +376,11 @@ export function PanelEditorModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium">Column Numbering</label>
+              <label htmlFor={`${baseId}-col-layout`} className="mb-1 block text-xs font-medium">
+                Column Numbering
+              </label>
               <select
+                id={`${baseId}-col-layout`}
                 value={columnLayout}
                 onChange={(e) => handleColumnLayoutChange(e.target.value as ColumnLayout)}
                 disabled={busType === 'split_bus'}
@@ -367,8 +393,11 @@ export function PanelEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">L1 / L2 Phase Layout</label>
+              <label htmlFor={`${baseId}-phase-layout`} className="mb-1 block text-xs font-medium">
+                L1 / L2 Phase Layout
+              </label>
               <select
+                id={`${baseId}-phase-layout`}
                 value={phaseLayout}
                 onChange={(e) => setPhaseLayout(e.target.value as PhaseLayout)}
                 disabled={columnLayout === 'single'}
@@ -386,8 +415,11 @@ export function PanelEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Total Slots</label>
+              <label htmlFor={`${baseId}-total-slots`} className="mb-1 block text-xs font-medium">
+                Total Slots
+              </label>
               <input
+                id={`${baseId}-total-slots`}
                 type="number"
                 min={columnLayout === 'single' ? 1 : 2}
                 max={120}
@@ -403,8 +435,11 @@ export function PanelEditorModal({
           <div className="grid gap-3 sm:grid-cols-3">
             {busType === 'split_bus' && (
               <div>
-                <label className="mb-1 block text-xs font-medium">Upper Bus Slots</label>
+                <label htmlFor={`${baseId}-upper-slots`} className="mb-1 block text-xs font-medium">
+                  Upper Bus Slots
+                </label>
                 <input
+                  id={`${baseId}-upper-slots`}
                   type="number"
                   min={2}
                   max={Math.max(2, (Number.parseInt(totalSlots, 10) || 20) - 2)}
@@ -417,8 +452,11 @@ export function PanelEditorModal({
               </div>
             )}
             <div>
-              <label className="mb-1 block text-xs font-medium">Service / Main Amps</label>
+              <label htmlFor={`${baseId}-main-amps`} className="mb-1 block text-xs font-medium">
+                Service / Main Amps
+              </label>
               <input
+                id={`${baseId}-main-amps`}
                 type="number"
                 min={1}
                 max={2000}
@@ -429,8 +467,11 @@ export function PanelEditorModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Voltage</label>
+              <label htmlFor={`${baseId}-voltage`} className="mb-1 block text-xs font-medium">
+                Voltage
+              </label>
               <input
+                id={`${baseId}-voltage`}
                 type="text"
                 value={voltage}
                 onChange={(e) => setVoltage(e.target.value)}
@@ -441,8 +482,11 @@ export function PanelEditorModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium">Manufacturer</label>
+              <label htmlFor={`${baseId}-manufacturer`} className="mb-1 block text-xs font-medium">
+                Manufacturer
+              </label>
               <input
+                id={`${baseId}-manufacturer`}
                 type="text"
                 value={manufacturer}
                 onChange={(e) => setManufacturer(e.target.value)}
@@ -451,8 +495,11 @@ export function PanelEditorModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Model Number</label>
+              <label htmlFor={`${baseId}-model`} className="mb-1 block text-xs font-medium">
+                Model Number
+              </label>
               <input
+                id={`${baseId}-model`}
                 type="text"
                 value={modelNumber}
                 onChange={(e) => setModelNumber(e.target.value)}
@@ -460,8 +507,11 @@ export function PanelEditorModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Display Order</label>
+              <label htmlFor={`${baseId}-sort-order`} className="mb-1 block text-xs font-medium">
+                Display Order
+              </label>
               <input
+                id={`${baseId}-sort-order`}
                 type="number"
                 value={sortOrder}
                 onChange={(e) => setSortOrder(e.target.value)}
@@ -481,8 +531,11 @@ export function PanelEditorModal({
           </label>
 
           <div>
-            <label className="mb-1 block text-xs font-medium">Notes</label>
+            <label htmlFor={`${baseId}-notes`} className="mb-1 block text-xs font-medium">
+              Notes
+            </label>
             <textarea
+              id={`${baseId}-notes`}
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -580,8 +633,9 @@ export function PanelEditorModal({
             {isEdit && !confirmDelete ? (
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete Panel
@@ -593,8 +647,9 @@ export function PanelEditorModal({
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={onClose}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
@@ -608,7 +663,6 @@ export function PanelEditorModal({
             </div>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -1,7 +1,9 @@
+import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { PackageCheck, Printer, X } from 'lucide-react';
 import { ACCESSORY_TYPE_LABELS, DEVICE_ROLE_LABELS, DeviceRole } from '../../types/panel';
 import { BomDto } from '../../types/upgrade';
+import { useDialogBehavior } from '../ui/Modal';
 
 interface ShoppingListModalProps {
   upgradeName: string;
@@ -14,10 +16,25 @@ export function ShoppingListModal({
   bom,
   onClose,
 }: ShoppingListModalProps) {
+  const titleId = useId();
+  const { dialogRef, handleBackdropPointerDown, handleBackdropClick } =
+    useDialogBehavior({ onClose });
+
   return createPortal(
-    <div className="print-only-container fixed inset-0 z-50 overflow-y-auto bg-black/80 p-4 sm:p-8 backdrop-blur-xs">
-      <div className="mx-auto max-w-3xl space-y-4">
-        <div className="no-print flex items-center justify-between rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-slate-100">
+    <div
+      className="print-only-container fixed inset-0 z-50 overflow-y-auto bg-black/80 p-4 sm:p-8 backdrop-blur-xs"
+      onPointerDown={handleBackdropPointerDown}
+      onClick={handleBackdropClick}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="mx-auto max-w-3xl space-y-4 outline-none"
+      >
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-slate-100">
           <div className="flex items-center gap-2 text-sm font-medium">
             <PackageCheck className="h-4 w-4 text-amber-400" />
             Parts &amp; Shopping List (BOM) — {upgradeName}
@@ -42,9 +59,9 @@ export function ShoppingListModal({
           </div>
         </div>
 
-        <div className="print-sheet rounded-xl border border-slate-300 bg-white p-6 text-black shadow-2xl space-y-5">
+        <div className="print-sheet rounded-xl border border-slate-300 bg-white p-4 sm:p-6 text-black shadow-2xl space-y-5">
           <div className="border-b-2 border-black pb-3">
-            <h1 className="text-lg font-bold uppercase tracking-tight">
+            <h1 id={titleId} className="text-lg font-bold uppercase tracking-tight">
               Panel Upgrade Shopping List (BOM)
             </h1>
             <p className="text-xs text-slate-700 mt-0.5">
@@ -85,7 +102,8 @@ export function ShoppingListModal({
                 No breakers placed on the target panel yet.
               </p>
             ) : (
-              <table className="w-full border-collapse border border-black text-left text-xs">
+              <div className="overflow-x-auto print:overflow-visible">
+                <table className="w-full border-collapse border border-black text-left text-xs">
                 <thead>
                   <tr className="break-inside-avoid bg-slate-200 text-[11px] uppercase print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
                     <th className="w-12 border border-black px-2 py-1 text-center">Qty</th>
@@ -128,6 +146,7 @@ export function ShoppingListModal({
                   )}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
 

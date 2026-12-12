@@ -270,7 +270,7 @@ export function FloorsView({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       {/* Floor Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -366,7 +366,7 @@ export function FloorsView({
                     type="button"
                     disabled={readOnly && tool.mode !== 'select'}
                     onClick={() => setToolMode(tool.mode)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
                       active
                         ? 'bg-amber-500 text-slate-950 font-semibold'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -386,7 +386,7 @@ export function FloorsView({
                   setReadOnly((r) => !r);
                   setToolMode('select');
                 }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   readOnly
                     ? 'border-amber-500 bg-amber-500/15 text-amber-500'
                     : 'border-slate-300 dark:border-slate-700'
@@ -400,7 +400,7 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setMovePinsWithRoom((v) => !v)}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`min-h-[34px] rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   movePinsWithRoom
                     ? 'border-sky-500/50 bg-sky-500/10 text-sky-600 dark:text-sky-300'
                     : 'border-slate-300 dark:border-slate-700 text-slate-500'
@@ -413,7 +413,8 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setShowGrid((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs ${
+                aria-label="Toggle 20px snap grid"
+                className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${
                   showGrid
                     ? 'border-slate-400 bg-slate-100 dark:border-slate-600 dark:bg-slate-800'
                     : 'border-slate-300 dark:border-slate-700'
@@ -426,7 +427,7 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setColorByCircuit((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   colorByCircuit
                     ? 'border-indigo-500/50 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
                     : 'border-slate-300 dark:border-slate-700'
@@ -440,7 +441,7 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setUnassignedOnly((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   unassignedOnly
                     ? 'border-amber-500 bg-amber-500/15 text-amber-500'
                     : 'border-slate-300 dark:border-slate-700'
@@ -455,7 +456,7 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setGeneratorOnly((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   generatorOnly
                     ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
                     : 'border-slate-300 dark:border-slate-700'
@@ -466,11 +467,11 @@ export function FloorsView({
                 Gen
               </button>
 
-              <div className="flex items-center gap-1 rounded-lg border border-slate-300 px-1.5 py-1 dark:border-slate-700">
+              <div className="flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 px-1 dark:border-slate-700">
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-                  className="p-0.5 hover:text-amber-500"
+                  className="flex min-h-[30px] min-w-[28px] items-center justify-center rounded hover:text-amber-500"
                   aria-label="Zoom out"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
@@ -481,7 +482,7 @@ export function FloorsView({
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.min(2.0, Number((z + 0.15).toFixed(2))))}
-                  className="p-0.5 hover:text-amber-500"
+                  className="flex min-h-[30px] min-w-[28px] items-center justify-center rounded hover:text-amber-500"
                   aria-label="Zoom in"
                 >
                   <ZoomIn className="h-3.5 w-3.5" />
