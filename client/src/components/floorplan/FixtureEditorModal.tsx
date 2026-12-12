@@ -1,6 +1,13 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
-import { createFixture, deleteFixture, updateFixture } from '../../api/floors';
+import {
+  createFixture,
+  createOutletAccessory,
+  deleteFixture,
+  deleteOutletAccessory,
+  updateFixture,
+  updateOutletAccessory,
+} from '../../api/floors';
 import { getPanel, listPanels } from '../../api/panels';
 import { ApiError } from '../../api/client';
 import {
@@ -8,18 +15,41 @@ import {
   Fixture,
   FixtureType,
   FloorDetail,
+  OutletAccessory,
+  isOutletFixtureType,
+  outletVoltageForType,
 } from '../../types/floor';
 import { PanelDetail, PanelSummary } from '../../types/panel';
 import { wouldCreateGfciCycle } from '../../utils/floorGeometry';
 import { formatSlotSummary } from '../../utils/panelGeometry';
+import {
+  NewOutletAccessoryDraft,
+  OutletAccessoriesSection,
+  OutletAccessoryItem,
+} from './OutletAccessoriesSection';
 
 interface FixtureEditorModalProps {
   floor: FloorDetail;
   fixture: Fixture | null;
   initialPos?: { x: number; y: number };
   onSaved: () => void;
+  onAccessoriesChanged?: () => void;
   onDeleted: () => void;
   onClose: () => void;
+}
+
+function toAccessoryItem(a: OutletAccessory): OutletAccessoryItem {
+  return {
+    localId: a.id,
+    id: a.id,
+    catalog_key: a.catalog_key,
+    name: a.name,
+    category: a.category,
+    amps: a.amps,
+    voltage: a.voltage === 240 ? 240 : 120,
+    quantity: a.quantity,
+    notes: a.notes,
+  };
 }
 
 export function FixtureEditorModal({
@@ -27,11 +57,10 @@ export function FixtureEditorModal({
   fixture,
   initialPos = { x: 200, y: 200 },
   onSaved,
+  onAccessoriesChanged,
   onDeleted,
   onClose,
 }: FixtureEditorModalProps) {
-  const isEdit = fixture !== null;
-
   const [name, setName] = useState(fixture?.name ?? '');
   const [fixtureType, setFixtureType] = useState<FixtureType>(
     fixture?.fixture_type ?? 'outlet'
@@ -46,8 +75,50 @@ export function FixtureEditorModal({
   );
   const [linkedPanelId, setLinkedPanelId] = useState(fixture?.linked_panel_id ?? '');
   const [notes, setNotes] = useState(fixture?.notes ?? '');
+  const [accessories, setAccessories] = useState<OutletAccessoryItem[]>(() =>
+    (fixture?.accessories ?? []).map(toAccessoryItem)
+  );
+  const [createdFixtureId, setCreatedFixtureId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const effectiveFixtureId = fixture?.id ?? createdFixtureId;
+  const isPersisted = effectiveFixtureId !== null;
+
+  const accessoriesRef = useRef<OutletAccessoryItem[]>(accessories);
+  const deletedIdsRef = useRef<Set<string>>(new Set());
+  const rowQueuesRef = useRef<Map<string, Promise<void>>>(new Map());
+
+  function applyAccessories(
+    updater: (prev: OutletAccessoryItem[]) => OutletAccessoryItem[]
+  ) {
+    const next = updater(accessoriesRef.current);
+    accessoriesRef.current = next;
+    setAccessories(next);
+  }
+
+  function enqueueRowOp(localId: string, fn: () => Promise<void>): Promise<void> {
+    const prev = rowQueuesRef.current.get(localId) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    rowQueuesRef.current.set(localId, next);
+    void next.finally(() => {
+      if (rowQueuesRef.current.get(localId) === next) {
+        rowQueuesRef.current.delete(localId);
+      }
+    });
+    return next;
+  }
+
+  useEffect(() => {
+    if (fixture) {
+      const next = (fixture.accessories ?? []).map(toAccessoryItem);
+      accessoriesRef.current = next;
+      setAccessories(next);
+      deletedIdsRef.current.clear();
+      rowQueuesRef.current.clear();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fixture?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,6 +159,7 @@ export function FixtureEditorModal({
     setError(null);
     setSaving(true);
 
+    const activeFixtureId = fixture?.id ?? createdFixtureId;
     const isPanelLocation = fixtureType === 'panel_location';
     const payload = {
       room_id: roomId || null,
@@ -100,14 +172,40 @@ export function FixtureEditorModal({
       x: fixture?.x ?? initialPos.x,
       y: fixture?.y ?? initialPos.y,
       notes,
-      auto_resolve_room: !isEdit && !roomId,
+      auto_resolve_room: !activeFixtureId && !roomId,
     };
 
     try {
-      if (isEdit) {
-        await updateFixture(fixture.id, payload);
+      let targetId = activeFixtureId;
+      if (targetId) {
+        await updateFixture(targetId, payload);
       } else {
-        await createFixture(floor.id, payload);
+        const created = await createFixture(floor.id, payload);
+        targetId = created.id;
+        setCreatedFixtureId(created.id);
+        setRoomId(created.room_id ?? '');
+        onAccessoriesChanged?.();
+      }
+
+      if (targetId && isOutletFixtureType(fixtureType)) {
+        const pending = accessoriesRef.current.filter((item) => !item.id);
+        for (const item of pending) {
+          const saved = await createOutletAccessory(targetId, {
+            catalog_key: item.catalog_key,
+            name: item.name,
+            category: item.category,
+            amps: item.amps,
+            voltage: item.voltage,
+            quantity: item.quantity,
+            notes: item.notes,
+          });
+          applyAccessories((prev) =>
+            prev.map((a) =>
+              a.localId === item.localId ? toAccessoryItem(saved) : a
+            )
+          );
+          onAccessoriesChanged?.();
+        }
       }
       onSaved();
     } catch (err) {
@@ -116,11 +214,135 @@ export function FixtureEditorModal({
     }
   }
 
+  function handleFixtureTypeChange(nextType: FixtureType) {
+    setError(null);
+    if (
+      accessoriesRef.current.length > 0 &&
+      outletVoltageForType(nextType) !== outletVoltageForType(fixtureType)
+    ) {
+      setError(
+        outletVoltageForType(nextType) === null
+          ? 'Remove attached outlet accessories before changing this fixture to a non-outlet type.'
+          : 'Remove attached outlet accessories before switching between 120V and 240V outlet types.'
+      );
+      return;
+    }
+    setFixtureType(nextType);
+  }
+
+  async function handleAddAccessory(draft: NewOutletAccessoryDraft) {
+    const existingTargetId = fixture?.id ?? createdFixtureId;
+    if (existingTargetId) {
+      const created = await createOutletAccessory(existingTargetId, {
+        catalog_key: draft.catalog_key,
+        name: draft.name,
+        category: draft.category,
+        amps: draft.amps,
+        voltage: draft.voltage,
+        quantity: draft.quantity,
+        notes: draft.notes,
+      });
+      applyAccessories((prev) => [...prev, toAccessoryItem(created)]);
+      onAccessoriesChanged?.();
+      return;
+    }
+
+    const localId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    applyAccessories((prev) => [
+      ...prev,
+      {
+        localId,
+        catalog_key: draft.catalog_key,
+        name: draft.name,
+        category: draft.category,
+        amps: draft.amps,
+        voltage: draft.voltage,
+        quantity: draft.quantity,
+        notes: draft.notes,
+      },
+    ]);
+  }
+
+  function handleUpdateAccessory(
+    item: OutletAccessoryItem,
+    patch: { amps?: number; quantityDelta?: number }
+  ): Promise<void> {
+    return enqueueRowOp(item.localId, async () => {
+      if (deletedIdsRef.current.has(item.localId)) return;
+      const current = accessoriesRef.current.find(
+        (a) => a.localId === item.localId
+      );
+      if (!current) return;
+
+      const nextAmps = patch.amps ?? current.amps;
+      const nextQty =
+        patch.quantityDelta !== undefined
+          ? Math.max(1, Math.min(99, current.quantity + patch.quantityDelta))
+          : current.quantity;
+
+      if (current.id) {
+        const updated = await updateOutletAccessory(current.id, {
+          catalog_key: current.catalog_key,
+          name: current.name,
+          category: current.category,
+          amps: nextAmps,
+          voltage: current.voltage,
+          quantity: nextQty,
+          notes: current.notes,
+        });
+        if (!deletedIdsRef.current.has(item.localId)) {
+          applyAccessories((prev) =>
+            prev.map((a) =>
+              a.localId === item.localId ? toAccessoryItem(updated) : a
+            )
+          );
+          onAccessoriesChanged?.();
+        }
+        return;
+      }
+
+      applyAccessories((prev) =>
+        prev.map((a) =>
+          a.localId === item.localId
+            ? { ...a, amps: nextAmps, quantity: nextQty }
+            : a
+        )
+      );
+    });
+  }
+
+  function handleDeleteAccessory(item: OutletAccessoryItem): Promise<void> {
+    deletedIdsRef.current.add(item.localId);
+    return enqueueRowOp(item.localId, async () => {
+      const current = accessoriesRef.current.find(
+        (a) => a.localId === item.localId
+      );
+      if (!current) return;
+      if (current.id) {
+        try {
+          await deleteOutletAccessory(current.id);
+        } catch (err) {
+          deletedIdsRef.current.delete(item.localId);
+          throw err;
+        }
+        applyAccessories((prev) =>
+          prev.filter((a) => a.localId !== item.localId)
+        );
+        onAccessoriesChanged?.();
+        return;
+      }
+      applyAccessories((prev) =>
+        prev.filter((a) => a.localId !== item.localId)
+      );
+    });
+  }
+
   async function handleDelete() {
-    if (!fixture) return;
+    const targetId = fixture?.id ?? createdFixtureId;
+    if (!targetId) return;
     setSaving(true);
     try {
-      await deleteFixture(fixture.id);
+      await deleteFixture(targetId);
       onDeleted();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete fixture.');
@@ -130,9 +352,9 @@ export function FixtureEditorModal({
 
   const upstreamGfciCandidates = floor.fixtures.filter(
     (f) =>
-      f.id !== fixture?.id &&
+      f.id !== effectiveFixtureId &&
       (f.fixture_type === 'gfci_outlet' || f.fixture_type === 'dead_front_gfci') &&
-      !wouldCreateGfciCycle(fixture?.id, f.id, floor.fixtures)
+      !wouldCreateGfciCycle(effectiveFixtureId ?? undefined, f.id, floor.fixtures)
   );
 
   const selectedUpstreamGfci = protectedById
@@ -160,7 +382,9 @@ export function FixtureEditorModal({
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-semibold">
-            {isEdit ? `Edit Fixture: ${fixture.name}` : 'Place Electrical Fixture'}
+            {isPersisted
+              ? `Edit Fixture: ${fixture?.name ?? (name.trim() || 'New Fixture')}`
+              : 'Place Electrical Fixture'}
           </h2>
           <button
             type="button"
@@ -190,7 +414,7 @@ export function FixtureEditorModal({
               <label className="mb-1 block text-xs font-medium">Fixture Type</label>
               <select
                 value={fixtureType}
-                onChange={(e) => setFixtureType(e.target.value as FixtureType)}
+                onChange={(e) => handleFixtureTypeChange(e.target.value as FixtureType)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
               >
                 {(Object.keys(FIXTURE_TYPE_META) as FixtureType[]).map((t) => (
@@ -210,7 +434,7 @@ export function FixtureEditorModal({
               className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="">
-                {isEdit ? 'Unassigned / Outside Room' : 'Auto-detect from pin location'}
+                {isPersisted ? 'Unassigned / Outside Room' : 'Auto-detect from pin location'}
               </option>
               {floor.rooms.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -308,6 +532,17 @@ export function FixtureEditorModal({
             </div>
           )}
 
+          {isOutletFixtureType(fixtureType) && (
+            <OutletAccessoriesSection
+              fixtureType={fixtureType}
+              items={accessories}
+              disabled={saving}
+              onAdd={handleAddAccessory}
+              onUpdate={handleUpdateAccessory}
+              onDelete={handleDeleteAccessory}
+            />
+          )}
+
           <div>
             <label className="mb-1 block text-xs font-medium">Notes</label>
             <textarea
@@ -325,7 +560,7 @@ export function FixtureEditorModal({
           )}
 
           <div className="flex items-center justify-between pt-2">
-            {isEdit ? (
+            {isPersisted ? (
               <button
                 type="button"
                 onClick={handleDelete}
@@ -352,7 +587,7 @@ export function FixtureEditorModal({
                 disabled={saving}
                 className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
               >
-                {saving ? 'Saving...' : isEdit ? 'Save Fixture' : 'Place Fixture'}
+                {saving ? 'Saving...' : isPersisted ? 'Save Fixture' : 'Place Fixture'}
               </button>
             </div>
           </div>

@@ -10,8 +10,8 @@ import {
 import { getFloor, listFloors, updateFixture } from '../../api/floors';
 import { getPanel, listPanels } from '../../api/panels';
 import { ApiError } from '../../api/client';
-import { Fixture, FloorDetail, Room } from '../../types/floor';
-import { Breaker, PanelDetail } from '../../types/panel';
+import { Fixture, FloorDetail, Room, formatAmps, isOutletFixtureType } from '../../types/floor';
+import { Breaker, PanelDetail, getCircuitLoadStatus } from '../../types/panel';
 import { getUpstreamGfciChain } from '../../utils/floorGeometry';
 import { formatSlotSummary } from '../../utils/panelGeometry';
 import { FloorCanvas } from '../floorplan/FloorCanvas';
@@ -333,6 +333,14 @@ export function SplitTraceView({
   const gfciChain = selectedFixture
     ? getUpstreamGfciChain(selectedFixture, allFixtures)
     : [];
+  const primaryBreakerId = hoveredBreakerId ?? selectedBreakerId;
+  const primaryBreaker = primaryBreakerId
+    ? allBreakersMap.get(primaryBreakerId)?.breaker ?? null
+    : null;
+  const primaryLoadStatus =
+    primaryBreaker && primaryBreaker.device_role !== 'blank'
+      ? getCircuitLoadStatus(primaryBreaker.estimated_load_amps, primaryBreaker.amperage)
+      : { pct: null, level: 'none' as const };
 
   if (loading) {
     return (
@@ -395,6 +403,22 @@ export function SplitTraceView({
           {selectedFixture && gfciChain.length > 0 && (
             <span className="text-xs font-medium text-cyan-500">
               GFCI: {gfciChain.map((g) => g.name).join(' → ')}
+            </span>
+          )}
+
+          {primaryBreaker && primaryLoadStatus.level !== 'none' && (
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                primaryLoadStatus.level === 'overload'
+                  ? 'bg-red-500/15 text-red-600 dark:text-red-300'
+                  : primaryLoadStatus.level === 'high'
+                    ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              Load: {formatAmps(primaryBreaker.estimated_load_amps)}A
+              {primaryBreaker.amperage ? ` / ${primaryBreaker.amperage}A` : ''}
+              {primaryLoadStatus.pct !== null ? ` (${primaryLoadStatus.pct}%)` : ''}
             </span>
           )}
 
@@ -590,6 +614,22 @@ export function SplitTraceView({
                 ) : (
                   <span className="ml-2 text-amber-500">Unassigned fixture</span>
                 )}
+                {isOutletFixtureType(selectedFixture.fixture_type) &&
+                  selectedFixture.accessories.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px]">
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-600 dark:text-amber-300 tabular-nums">
+                        {formatAmps(selectedFixture.total_load_amps)}A
+                      </span>
+                      {selectedFixture.accessories.map((acc) => (
+                        <span
+                          key={acc.id}
+                          className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        >
+                          {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A)
+                        </span>
+                      ))}
+                    </div>
+                  )}
               </div>
 
               <div className="flex items-center gap-2">
