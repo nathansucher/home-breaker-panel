@@ -329,11 +329,11 @@ export function OutletAccessoriesSection({
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-3 dark:border-slate-800 dark:bg-slate-950/60">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          <PlugZap className="h-3.5 w-3.5 text-amber-500" />
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+          <PlugZap className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
           Plugged-In Accessories ({expectedVoltage}V)
         </div>
-        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-300 tabular-nums">
+        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
           {totalUnits} {totalUnits === 1 ? 'item' : 'items'} · {formatAmps(totalAmps)}A
         </span>
       </div>
@@ -390,14 +390,14 @@ export function OutletAccessoriesSection({
 
         {mode === 'catalog' ? (
           catalogLoading ? (
-            <div className="text-[11px] text-slate-400">Loading catalog...</div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-400">Loading catalog...</div>
           ) : catalogError ? (
-            <div className="text-[11px] text-red-500">{catalogError}</div>
+            <div className="text-[11px] text-red-700 dark:text-red-400">{catalogError}</div>
           ) : (
             <div className="space-y-2">
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                   <input
                     type="text"
                     aria-label="Filter catalog accessories"
@@ -429,7 +429,7 @@ export function OutletAccessoriesSection({
 
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_76px_64px_auto] items-end">
                 <div>
-                  <label htmlFor={`${baseId}-catalog-item`} className="mb-0.5 block text-[10px] font-medium text-slate-500">
+                  <label htmlFor={`${baseId}-catalog-item`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                     Accessory
                   </label>
                   <select
@@ -452,7 +452,7 @@ export function OutletAccessoriesSection({
                 </div>
 
                 <div>
-                  <label htmlFor={`${baseId}-catalog-amps`} className="mb-0.5 block text-[10px] font-medium text-slate-500">
+                  <label htmlFor={`${baseId}-catalog-amps`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                     Amps
                   </label>
                   <input
@@ -476,7 +476,7 @@ export function OutletAccessoriesSection({
                 </div>
 
                 <div>
-                  <label htmlFor={`${baseId}-catalog-qty`} className="mb-0.5 block text-[10px] font-medium text-slate-500">
+                  <label htmlFor={`${baseId}-catalog-qty`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                     Qty
                   </label>
                   <input
@@ -519,7 +519,7 @@ export function OutletAccessoriesSection({
         ) : (
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px_76px_64px_auto] items-end">
             <div>
-              <label htmlFor={`${baseId}-custom-name`} className="mb-0.5 block text-[10px] font-medium text-slate-500">
+              <label htmlFor={`${baseId}-custom-name`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Item Name
               </label>
               <input
@@ -539,7 +539,7 @@ export function OutletAccessoriesSection({
             </div>
 
             <div>
-              <label htmlFor={`${baseId}-custom-category`} className="mb-0.5 block text-[10px] font-medium text-slate-500">
+              <label htmlFor={`${baseId}-custom-category`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Category
               </label>
               <select
@@ -557,7 +557,7 @@ export function OutletAccessoriesSection({
             </div>
 
             <div>
-              <label htmlFor={`${baseId}-custom-amps`} className="mb-0.5 block text-[10px] font-medium text-slate-500">
+              <label htmlFor={`${baseId}-custom-amps`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Amps
               </label>
               <input
@@ -580,7 +580,7 @@ export function OutletAccessoriesSection({
             </div>
 
             <div>
-              <label htmlFor={`${baseId}-custom-qty`} className="mb-0.5 block text-[10px] font-medium text-slate-500">
+              <label htmlFor={`${baseId}-custom-qty`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Qty
               </label>
               <input
@@ -613,7 +613,7 @@ export function OutletAccessoriesSection({
         )}
 
         {actionError && (
-          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-500">
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-700 dark:text-red-400">
             {actionError}
           </div>
         )}
@@ -667,7 +667,7 @@ function AccessoryRowControl({
             disabled={busy || item.quantity <= 1}
             onClick={() => onChangeQty(-1)}
             aria-label="Decrease quantity"
-            className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 dark:hover:text-white"
+            className="p-1 text-slate-600 hover:text-slate-900 disabled:opacity-30 dark:text-slate-400 dark:hover:text-white"
           >
             <Minus className="h-3 w-3" />
           </button>
@@ -679,7 +679,7 @@ function AccessoryRowControl({
             disabled={busy || item.quantity >= 99}
             onClick={() => onChangeQty(1)}
             aria-label="Increase quantity"
-            className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-30 dark:hover:text-white"
+            className="p-1 text-slate-600 hover:text-slate-900 disabled:opacity-30 dark:text-slate-400 dark:hover:text-white"
           >
             <Plus className="h-3 w-3" />
           </button>
@@ -704,10 +704,10 @@ function AccessoryRowControl({
             aria-label={`Amps for ${item.name}`}
             className="w-14 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-right text-[11px] tabular-nums dark:border-slate-700 dark:bg-slate-950"
           />
-          <span className="text-[10px] text-slate-400">A</span>
+          <span className="text-[10px] text-slate-600 dark:text-slate-400">A</span>
         </div>
 
-        <span className="w-14 text-right text-[11px] font-semibold tabular-nums text-amber-600 dark:text-amber-300">
+        <span className="w-14 text-right text-[11px] font-semibold tabular-nums text-amber-700 dark:text-amber-300">
           {formatAmps(rowTotal)}A
         </span>
 
@@ -716,7 +716,7 @@ function AccessoryRowControl({
           disabled={busy}
           onClick={onRemove}
           aria-label={`Remove ${item.name}`}
-          className="rounded-md p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500 disabled:opacity-40"
+          className="rounded-md p-1 text-slate-500 hover:bg-red-500/10 hover:text-red-600 disabled:opacity-40 dark:text-slate-400 dark:hover:text-red-400"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>

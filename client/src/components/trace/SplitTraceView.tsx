@@ -371,7 +371,7 @@ export function SplitTraceView({
 
   if (loading) {
     return (
-      <div className="py-12 text-center text-sm text-slate-400">
+      <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
         Loading split trace workspace...
       </div>
     );
@@ -379,7 +379,7 @@ export function SplitTraceView({
 
   if (error) {
     return (
-      <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-500">
+      <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-400">
         {error}
       </div>
     );
@@ -418,7 +418,7 @@ export function SplitTraceView({
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
                     floor.id === activeFloorId
                       ? 'bg-amber-500 text-slate-950 font-semibold'
-                      : 'bg-amber-500/15 text-amber-500 hover:bg-amber-500/25'
+                      : 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300'
                   }`}
                 >
                   {floor.name} ({count})
@@ -428,7 +428,7 @@ export function SplitTraceView({
           )}
 
           {selectedFixture && gfciChain.length > 0 && (
-            <span className="text-xs font-medium text-cyan-500">
+            <span className="text-xs font-medium text-cyan-700 dark:text-cyan-400">
               GFCI: {gfciChain.map((g) => g.name).join(' → ')}
             </span>
           )}
@@ -437,7 +437,7 @@ export function SplitTraceView({
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                 primaryLoadStatus.level === 'overload'
-                  ? 'bg-red-500/15 text-red-600 dark:text-red-300'
+                  ? 'bg-red-500/15 text-red-700 dark:text-red-300'
                   : primaryLoadStatus.level === 'high'
                     ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                     : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
@@ -450,14 +450,14 @@ export function SplitTraceView({
           )}
 
           {selectedBreakerId && assignMode && allBreakersMap.has(selectedBreakerId) && (
-            <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+            <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
               Click fixtures to assign → #{formatSlotSummary(allBreakersMap.get(selectedBreakerId)!.breaker.slots)}{' '}
               ({allBreakersMap.get(selectedBreakerId)!.breaker.label || 'Unnamed'})
             </span>
           )}
 
           {!selectedBreakerId && assignMode && (
-            <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
               Select a breaker on the left, then click fixtures to assign
             </span>
           )}
@@ -480,7 +480,7 @@ export function SplitTraceView({
             title="When enabled, select a breaker on the left and click fixtures on the floor plan to assign them to that circuit"
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
               assignMode
-                ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                 : 'border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800'
             }`}
           >
@@ -495,7 +495,7 @@ export function SplitTraceView({
               className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                 mobilePane === 'panel'
                   ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-500'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               Panel
@@ -506,7 +506,7 @@ export function SplitTraceView({
               className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                 mobilePane === 'floor'
                   ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-500'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               Floor Plan
@@ -540,7 +540,7 @@ export function SplitTraceView({
                 onClick={() => setActivePanelId(p.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   p.id === activePanelId
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
                 }`}
               >
@@ -580,7 +580,7 @@ export function SplitTraceView({
                   onClick={() => setActiveFloorId(f.id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                     f.id === activeFloorId
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                       : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
                   }`}
                 >
@@ -614,7 +614,7 @@ export function SplitTraceView({
               }
               banner={
                 assignMode ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-slate-950">
                         <ArrowRightLeft className="h-3 w-3" />
@@ -623,7 +623,7 @@ export function SplitTraceView({
                       {selectedBreakerId && allBreakersMap.has(selectedBreakerId) ? (
                         <span>
                           Click any fixture pin below to assign it to{' '}
-                          <strong className="text-amber-300">
+                          <strong className="text-amber-950 dark:text-amber-300">
                             #
                             {formatSlotSummary(
                               allBreakersMap.get(selectedBreakerId)!.breaker.slots
@@ -640,7 +640,7 @@ export function SplitTraceView({
                         </span>
                       )}
                       {savingFixtureId && (
-                        <span className="text-[11px] font-semibold text-amber-300">
+                        <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                           Saving...
                         </span>
                       )}
@@ -648,7 +648,7 @@ export function SplitTraceView({
                     <button
                       type="button"
                       onClick={() => setAssignMode(false)}
-                      className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-slate-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-slate-900"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-600/35 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-white dark:border-amber-400/40 dark:bg-slate-950/60 dark:text-amber-200 dark:hover:bg-slate-900"
                     >
                       <X className="h-3 w-3" />
                       Exit
@@ -673,7 +673,7 @@ export function SplitTraceView({
           )}
 
           {assignError && (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500 dark:text-red-300">
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
               {assignError}
             </div>
           )}
@@ -691,12 +691,12 @@ export function SplitTraceView({
                     ({allBreakersMap.get(selectedFixture.breaker_id)!.breaker.label})
                   </span>
                 ) : (
-                  <span className="ml-2 text-amber-500">Unassigned fixture</span>
+                  <span className="ml-2 font-medium text-amber-700 dark:text-amber-400">Unassigned fixture</span>
                 )}
                 {isOutletFixtureType(selectedFixture.fixture_type) &&
                   selectedFixture.accessories.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px]">
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-600 dark:text-amber-300 tabular-nums">
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
                         {formatAmps(selectedFixture.total_load_amps)}A
                       </span>
                       {selectedFixture.accessories.map((acc) => (
