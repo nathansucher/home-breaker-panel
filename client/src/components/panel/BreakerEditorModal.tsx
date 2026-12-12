@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, PlugZap, Trash2, X } from 'lucide-react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, PlugZap, Trash2, X } from 'lucide-react';
 import {
   createBreaker,
   deleteBreaker,
@@ -31,6 +31,7 @@ import {
   BreakerGeometryMode,
   defaultSlotsForMode,
   detectBreakerGeometryMode,
+  formatSlotSummary,
 } from '../../utils/panelGeometry';
 
 interface BreakerEditorModalProps {
@@ -212,6 +213,36 @@ export function BreakerEditorModal({
 
   const anchorSlot = slots[0]?.slot_number ?? initialSlot;
   const anchorHalf = slots[0]?.half_slot ?? initialHalf;
+
+  const occupiedBySlotHalf = useMemo(() => {
+    const map = new Map<string, Breaker>();
+    for (const b of panel.breakers) {
+      if (breaker && b.id === breaker.id) continue;
+      for (const s of b.slots) {
+        map.set(`${s.slot_number}:${s.half_slot}`, b);
+      }
+    }
+    return map;
+  }, [panel.breakers, breaker]);
+
+  const selectedSlotKeys = useMemo(
+    () => new Set(slots.map((s) => `${s.slot_number}:${s.half_slot}`)),
+    [slots]
+  );
+
+  const slotConflicts = useMemo(() => {
+    const list: { slotLabel: string; ownerLabel: string }[] = [];
+    for (const claim of slots) {
+      const owner = occupiedBySlotHalf.get(`${claim.slot_number}:${claim.half_slot}`);
+      if (owner) {
+        list.push({
+          slotLabel: `${claim.slot_number}${claim.half_slot}`,
+          ownerLabel: owner.label.trim() || 'existing breaker',
+        });
+      }
+    }
+    return list;
+  }, [slots, occupiedBySlotHalf]);
 
   function handleModeChange(nextMode: BreakerGeometryMode) {
     setGeometryMode(nextMode);
@@ -543,6 +574,116 @@ export function BreakerEditorModal({
                   <strong>Upper Bus Slots</strong> first.
                 </p>
               )}
+
+            {/* Compact Slot Occupancy Picker & Conflict Status */}
+            <div className="mt-3 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
+                  <span className="font-medium text-slate-600 dark:text-slate-300">
+                    Slot Occupancy
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-xs border border-emerald-500/60 bg-emerald-500/20" />
+                    Free
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-xs border border-amber-500/60 bg-amber-500/25" />
+                    Half
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-xs bg-slate-400/50 dark:bg-slate-600" />
+                    Occupied
+                  </span>
+                </div>
+                {slotConflicts.length > 0 ? (
+                  <span className="inline-flex items-center gap-1 font-semibold text-red-600 dark:text-red-400">
+                    <AlertTriangle className="h-3 w-3" />
+                    Conflict on #{formatSlotSummary(slots)}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Slots #{formatSlotSummary(slots)} available
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
+                {Array.from({ length: panel.total_slots }, (_, idx) => idx + 1).map((slotNum) => {
+                  const occA = occupiedBySlotHalf.get(`${slotNum}:A`);
+                  const occB = occupiedBySlotHalf.get(`${slotNum}:B`);
+                  const isFull = Boolean(occA && occB);
+                  const isHalf = Boolean((occA && !occB) || (!occA && occB));
+                  const openHalf: 'A' | 'B' = occA ? 'B' : 'A';
+                  const isChosen =
+                    selectedSlotKeys.has(`${slotNum}:A`) || selectedSlotKeys.has(`${slotNum}:B`);
+                  const hasConflictHere =
+                    (selectedSlotKeys.has(`${slotNum}:A`) && Boolean(occA)) ||
+                    (selectedSlotKeys.has(`${slotNum}:B`) && Boolean(occB));
+
+                  const occTitle = isFull
+                    ? `Slot ${slotNum}: Occupied (${occA === occB ? occA!.label || 'Existing' : `${occA!.label || 'A'} / ${occB!.label || 'B'}`})`
+                    : isHalf
+                      ? `Slot ${slotNum}${openHalf} free (${(occA ?? occB)!.label || 'Half occupied'})`
+                      : `Slot ${slotNum}: Free`;
+
+                  return (
+                    <button
+                      key={slotNum}
+                      type="button"
+                      disabled={isFull}
+                      aria-label={occTitle}
+                      aria-pressed={isChosen}
+                      title={occTitle}
+                      onClick={() => {
+                        if (isHalf && !isEdit && geometryMode === '1p_full') {
+                          setGeometryMode('tandem');
+                          const nextSlots = defaultSlotsForMode(panel, 'tandem', slotNum, openHalf);
+                          setSlots(nextSlots);
+                          setSlotInput(String(slotNum));
+                          if (panel.bus_type === 'split_bus' && panel.split_upper_slots) {
+                            setBusSection(slotNum <= panel.split_upper_slots ? 'upper' : 'lower');
+                          }
+                          return;
+                        }
+                        const targetHalf = isHalf
+                          ? openHalf
+                          : geometryMode === 'quad_2p'
+                            ? slots[0]?.half_slot ?? 'B'
+                            : geometryMode === 'tandem'
+                              ? anchorHalf
+                              : 'A';
+                        applyAnchorSlot(slotNum, targetHalf, true);
+                      }}
+                      className={`rounded-md border px-1 py-1 text-[10px] font-mono leading-none transition ${
+                        hasConflictHere
+                          ? 'border-red-500 bg-red-500/20 text-red-700 ring-1 ring-red-500 dark:text-red-200'
+                          : isChosen
+                            ? 'border-amber-500 bg-amber-500/20 font-bold text-amber-700 ring-1 ring-amber-500 dark:text-amber-300'
+                            : isFull
+                              ? 'cursor-not-allowed border-slate-200 bg-slate-200/70 text-slate-400 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-500'
+                              : isHalf
+                                ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 hover:border-amber-500 dark:text-amber-300'
+                                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:border-emerald-500 dark:text-emerald-300'
+                      }`}
+                    >
+                      {isHalf ? `${slotNum}${openHalf}` : slotNum}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {slotConflicts.length > 0 && (
+                <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-600 dark:text-red-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    Slot conflict at{' '}
+                    {slotConflicts.map((c) => `${c.slotLabel} (${c.ownerLabel})`).join(', ')}.
+                    Choose an open slot or switch to Tandem if sharing a half-slot.
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Label, Amps & Role */}

@@ -32,6 +32,7 @@ interface PanelBoardProps {
   generatorOnlyFilter?: boolean;
   readOnly?: boolean;
   onSelectBreaker: (breaker: Breaker) => void;
+  onToggleBreaker?: (breaker: Breaker) => void;
   onHoverBreaker?: (breaker: Breaker | null) => void;
   onClickEmptySlot?: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
   onJumpToPanel?: (panelId: string) => void;
@@ -45,6 +46,7 @@ export function PanelBoard({
   generatorOnlyFilter = false,
   readOnly = false,
   onSelectBreaker,
+  onToggleBreaker,
   onHoverBreaker,
   onClickEmptySlot,
   onJumpToPanel,
@@ -217,8 +219,10 @@ export function PanelBoard({
                 selectedBreakerId={selectedBreakerId}
                 highlightedBreakerIds={highlightedBreakerIds}
                 generatorOnlyFilter={generatorOnlyFilter}
+                readOnly={readOnly}
                 warningBreakerIds={warningBreakerIds}
                 onSelectBreaker={onSelectBreaker}
+                onToggleBreaker={onToggleBreaker}
                 onHoverBreaker={onHoverBreaker}
                 onClickEmptySlot={readOnly ? undefined : onClickEmptySlot}
                 onHoverLowerMain={setHoveredLowerMain}
@@ -241,8 +245,10 @@ interface SectionGridProps {
   selectedBreakerId?: string | null;
   highlightedBreakerIds?: Set<string>;
   generatorOnlyFilter: boolean;
+  readOnly: boolean;
   warningBreakerIds: Map<string, ElectricalWarning[]>;
   onSelectBreaker: (breaker: Breaker) => void;
+  onToggleBreaker?: (breaker: Breaker) => void;
   onHoverBreaker?: (breaker: Breaker | null) => void;
   onClickEmptySlot?: (slotNumber: number, halfSlot: 'A' | 'B', busSection: 'main' | 'upper' | 'lower') => void;
   onHoverLowerMain: (hovering: boolean) => void;
@@ -258,8 +264,10 @@ function SectionGrid({
   selectedBreakerId,
   highlightedBreakerIds,
   generatorOnlyFilter,
+  readOnly,
   warningBreakerIds,
   onSelectBreaker,
+  onToggleBreaker,
   onHoverBreaker,
   onClickEmptySlot,
   onHoverLowerMain,
@@ -343,10 +351,12 @@ function SectionGrid({
             isPushmatic={isPushmatic}
             isSelected={isSelected}
             dimmed={dimmed}
+            readOnly={readOnly}
             warnings={breakerWarnings}
             gridColumn={placement.gridColumn}
             gridRow={placement.gridRow}
             onSelect={() => onSelectBreaker(breaker)}
+            onToggle={onToggleBreaker ? () => onToggleBreaker(breaker) : undefined}
             onHover={(hovering) => onHoverBreaker?.(hovering ? breaker : null)}
             onHoverLowerMain={
               breaker.device_role === 'lower_bus_main' ? onHoverLowerMain : undefined
@@ -417,7 +427,6 @@ function RowBackdrop({
           </div>
         );
       }
-
       return (
         <button
           type="button"
@@ -525,10 +534,12 @@ function BreakerCard({
   isPushmatic,
   isSelected,
   dimmed,
+  readOnly,
   warnings,
   gridColumn,
   gridRow,
   onSelect,
+  onToggle,
   onHover,
   onHoverLowerMain,
   onJumpToPanel,
@@ -537,10 +548,12 @@ function BreakerCard({
   isPushmatic: boolean;
   isSelected: boolean;
   dimmed: boolean;
+  readOnly: boolean;
   warnings: ElectricalWarning[];
   gridColumn: string;
   gridRow: string;
   onSelect: () => void;
+  onToggle?: () => void;
   onHover?: (hovering: boolean) => void;
   onHoverLowerMain?: (hovering: boolean) => void;
   onJumpToPanel?: (panelId: string) => void;
@@ -555,17 +568,12 @@ function BreakerCard({
     : { pct: null, level: 'none' as const };
   const hasOverloadWarning = warnings.some((w) => w.code === 'circuit_overload');
 
+  const displayName =
+    breaker.label || (isSpare ? 'Spare' : isBlank ? 'Filler Plate' : 'Unlabeled Circuit');
+
   return (
     <div
-      role="button"
-      tabIndex={0}
-      onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
+      data-breaker-id={breaker.id}
       onMouseEnter={() => {
         onHover?.(true);
         onHoverLowerMain?.(true);
@@ -575,7 +583,7 @@ function BreakerCard({
         onHoverLowerMain?.(false);
       }}
       style={{ gridColumn, gridRow }}
-      className={`relative flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition select-none ${
+      className={`relative flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition select-none ${
         isBlank
           ? 'border-slate-300 bg-slate-200/80 text-slate-500 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-400'
           : isSpare
@@ -587,13 +595,20 @@ function BreakerCard({
         dimmed ? 'opacity-30' : ''
       }`}
     >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-label={`${displayName}, slot ${slotText}${breaker.amperage ? `, ${breaker.amperage}A` : ''}`}
+        className="absolute inset-0 rounded-lg cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+      />
+
       {/* Left color bar */}
       <div
-        className="absolute inset-y-1 left-1 w-1 rounded-full"
+        className="pointer-events-none absolute inset-y-1 left-1 w-1 rounded-full"
         style={{ backgroundColor: safeHexColor(breaker.color, '#64748b') }}
       />
 
-      <div className="ml-2 flex min-w-0 flex-1 items-center gap-2">
+      <div className="pointer-events-none relative ml-2 flex min-w-0 flex-1 items-center gap-2">
         {/* Authentic physical actuator face: Pushmatic button vs Toggle handle */}
         {!isBlank &&
           (isPushmatic ? (
@@ -705,7 +720,7 @@ function BreakerCard({
                   e.stopPropagation();
                   onJumpToPanel?.(breaker.target_panel_id!);
                 }}
-                className="inline-flex items-center gap-0.5 rounded-sm bg-indigo-500/15 px-1 text-[9px] font-semibold text-indigo-600 hover:bg-indigo-500/25 dark:text-indigo-300"
+                className="pointer-events-auto relative z-10 inline-flex items-center gap-0.5 rounded-sm bg-indigo-500/15 px-1 text-[9px] font-semibold text-indigo-600 hover:bg-indigo-500/25 dark:text-indigo-300"
               >
                 <Zap className="h-2.5 w-2.5" />
                 {breaker.target_panel_name || 'Subpanel'}
@@ -730,8 +745,27 @@ function BreakerCard({
         </div>
       </div>
 
-      {/* Right indicators: warning + linked fixture count */}
-      <div className="flex shrink-0 items-center gap-1.5">
+      {/* Right indicators: quick ON/OFF + warning + linked fixture count */}
+      <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+        {onToggle && !readOnly && !isBlank && (
+          <button
+            type="button"
+            aria-pressed={breaker.is_on}
+            aria-label={`Turn ${breaker.label || `Slot #${slotText}`} ${breaker.is_on ? 'OFF' : 'ON'}`}
+            title={breaker.is_on ? 'Quick switch OFF' : 'Quick switch ON'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggle();
+            }}
+            className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide transition ${
+              breaker.is_on
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-300'
+                : 'border-red-500/40 bg-red-500/15 text-red-600 hover:bg-red-500/25 dark:text-red-300'
+            }`}
+          >
+            {breaker.is_on ? 'ON' : 'OFF'}
+          </button>
+        )}
         {warnings.length > 0 && (
           <span
             className={hasOverloadWarning ? 'text-red-500' : 'text-amber-500'}

@@ -1,5 +1,6 @@
 import {
   Breaker,
+  BusSection,
   ColumnLayout,
   PanelDetail,
   PhaseLayout,
@@ -275,4 +276,154 @@ export function formatSlotSummary(slots: SlotClaim[]): string {
       return `${num}${half}`;
     })
     .join('/');
+}
+
+/**
+ * Determine the bus section ('main' | 'upper' | 'lower') for a given slot number on a panel.
+ */
+export function getBusSectionForSlot(
+  panel: Pick<PanelDetail, 'bus_type' | 'split_upper_slots'>,
+  slotNumber: number
+): BusSection {
+  if (panel.bus_type !== 'split_bus') return 'main';
+  if (panel.split_upper_slots && slotNumber <= panel.split_upper_slots) {
+    return 'upper';
+  }
+  return 'lower';
+}
+
+/**
+ * Return a Set of claimed `${slot_number}:${half_slot}` keys for all breakers on a panel.
+ */
+export function getClaimedHalfSlots(panel: Pick<PanelDetail, 'breakers'>): Set<string> {
+  const claimed = new Set<string>();
+  for (const b of panel.breakers) {
+    for (const s of b.slots) {
+      claimed.add(`${s.slot_number}:${s.half_slot}`);
+    }
+  }
+  return claimed;
+}
+
+/**
+ * Scan 1..total_slots and return the first unclaimed slot, preferring a fully empty
+ * slot before falling back to an open half-slot (A/B), or slot 1 if full.
+ */
+export function findFirstOpenSlot(panel: PanelDetail): {
+  slot: number;
+  half: 'A' | 'B';
+  busSection: BusSection;
+} {
+  const claimed = getClaimedHalfSlots(panel);
+
+  for (let slot = 1; slot <= panel.total_slots; slot++) {
+    if (!claimed.has(`${slot}:A`) && !claimed.has(`${slot}:B`)) {
+      return {
+        slot,
+        half: 'A',
+        busSection: getBusSectionForSlot(panel, slot),
+      };
+    }
+  }
+
+  for (let slot = 1; slot <= panel.total_slots; slot++) {
+    for (const half of ['A', 'B'] as const) {
+      if (!claimed.has(`${slot}:${half}`)) {
+        return {
+          slot,
+          half,
+          busSection: getBusSectionForSlot(panel, slot),
+        };
+      }
+    }
+  }
+
+  return {
+    slot: 1,
+    half: 'A',
+    busSection: getBusSectionForSlot(panel, 1),
+  };
+}
+
+/**
+ * Find the first valid, non-overlapping SlotClaim[] on a panel for a given geometry mode,
+ * respecting split-bus section boundaries, column/phase layout, and L1+L2 requirements.
+ */
+export function findCompatibleFreeSlots(
+  panel: PanelDetail,
+  claimedHalfSlots: Set<string>,
+  mode: BreakerGeometryMode,
+  options?: {
+    busSection?: BusSection;
+    allowSamePhase?: boolean;
+  }
+): SlotClaim[] | null {
+  if (mode === '2p_horizontal' && (panel.phase_layout !== 'split_columns' || panel.column_layout === 'single')) {
+    return null;
+  }
+
+  const expectedCount =
+    mode === 'tandem'
+      ? 1
+      : mode === '1p_full' || mode === 'quad_2p'
+        ? 2
+        : mode === '2p_vertical' || mode === '2p_horizontal'
+          ? 4
+          : 6;
+
+  const expectedDistinctSlots =
+    mode === 'tandem' || mode === '1p_full'
+      ? 1
+      : mode === '3p_vertical'
+        ? 3
+        : 2;
+
+  const halfCandidates: ('A' | 'B')[] =
+    mode === 'tandem' ? ['A', 'B'] : mode === 'quad_2p' ? ['B', 'A'] : ['A'];
+
+  for (let slot = 1; slot <= panel.total_slots; slot++) {
+    for (const half of halfCandidates) {
+      const candidate = defaultSlotsForMode(panel, mode, slot, half);
+      if (candidate.length !== expectedCount) continue;
+
+      const uniqueKeys = new Set(candidate.map((c) => `${c.slot_number}:${c.half_slot}`));
+      if (uniqueKeys.size !== expectedCount) continue;
+
+      const uniqueSlots = Array.from(new Set(candidate.map((c) => c.slot_number)));
+      if (uniqueSlots.length !== expectedDistinctSlots) continue;
+
+      if (candidate.some((c) => claimedHalfSlots.has(`${c.slot_number}:${c.half_slot}`))) {
+        continue;
+      }
+
+      const sections = new Set(uniqueSlots.map((s) => getBusSectionForSlot(panel, s)));
+      if (sections.size !== 1) continue;
+      if (options?.busSection && !sections.has(options.busSection)) {
+        continue;
+      }
+
+      if (
+        (mode === '2p_vertical' || mode === '2p_horizontal' || mode === 'quad_2p') &&
+        !options?.allowSamePhase
+      ) {
+        const leg1 = getSlotPhaseLeg(
+          uniqueSlots[0],
+          panel.column_layout,
+          panel.phase_layout,
+          panel.total_slots
+        );
+        const leg2 = getSlotPhaseLeg(
+          uniqueSlots[1],
+          panel.column_layout,
+          panel.phase_layout,
+          panel.total_slots
+        );
+        if (leg1 === leg2) continue;
+      }
+
+      return candidate;
+    }
+  }
+
+  return null;
 }
