@@ -1050,19 +1050,19 @@ function BreakerLoadsCard({
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          <PlugZap className="h-3.5 w-3.5 text-amber-500" />
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+          <PlugZap className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
           Circuit Load Calculation
         </div>
         <span
           className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
             status.level === 'overload'
-              ? 'bg-red-500/15 text-red-600 dark:text-red-300'
+              ? 'bg-red-500/15 text-red-700 dark:text-red-300'
               : status.level === 'high'
                 ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                 : status.level === 'ok'
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                  : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
           }`}
         >
           {formatAmps(estimatedLoadAmps)}A
@@ -1091,11 +1091,11 @@ function BreakerLoadsCard({
       )}
 
       {loading ? (
-        <div className="text-[11px] text-slate-400">Loading outlet accessories...</div>
+        <div className="text-[11px] text-slate-600 dark:text-slate-400">Loading outlet accessories...</div>
       ) : loadsError ? (
-        <div className="text-[11px] text-red-500 dark:text-red-300">{loadsError}</div>
+        <div className="text-[11px] text-red-700 dark:text-red-300">{loadsError}</div>
       ) : fixturesWithAccessories.length === 0 ? (
-        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="text-[11px] text-slate-600 dark:text-slate-400">
           No outlet accessories attached to fixtures on this circuit.
         </div>
       ) : (
@@ -1108,12 +1108,12 @@ function BreakerLoadsCard({
               <div className="flex items-center justify-between gap-2 font-medium">
                 <span className="truncate">
                   {fx.fixture_name}
-                  <span className="ml-1.5 text-[10px] font-normal text-slate-500">
+                  <span className="ml-1.5 text-[10px] font-normal text-slate-600 dark:text-slate-400">
                     {fx.room_name ? `${fx.room_name} · ` : ''}
                     {fx.floor_name}
                   </span>
                 </span>
-                <span className="shrink-0 font-semibold tabular-nums text-amber-600 dark:text-amber-300">
+                <span className="shrink-0 font-semibold tabular-nums text-amber-700 dark:text-amber-300">
                   {formatAmps(fx.total_load_amps)}A
                 </span>
               </div>

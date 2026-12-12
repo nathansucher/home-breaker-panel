@@ -21,6 +21,7 @@ import { UpgradePlanner } from '../upgrades/UpgradePlanner';
 import { SearchPalette } from './SearchPalette';
 
 import { logout } from '../../api/auth';
+import { getInitialDarkMode, saveTheme } from '../../utils/theme';
 
 type TabKey = 'panels' | 'floors' | 'trace' | 'upgrades';
 
@@ -63,7 +64,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     setActiveTab(tab);
   }
 
-  const [darkMode, setDarkMode] = useState(true);
+  const [darkMode, setDarkMode] = useState<boolean>(() => getInitialDarkMode());
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showBackup, setShowBackup] = useState(false);
@@ -71,6 +72,12 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  function handleToggleTheme() {
+    const next = !darkMode;
+    setDarkMode(next);
+    saveTheme(next);
+  }
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -103,13 +110,13 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-500 ring-1 ring-amber-500/30">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/30 dark:text-amber-400">
               <Zap className="h-4 w-4" />
             </div>
             <div className="flex items-baseline gap-2">
               <span className="font-semibold tracking-tight">Home Breaker Panel</span>
               {version && (
-                <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                   v{version}
                 </span>
@@ -128,7 +135,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
                   onClick={() => handleSelectTab(item.key)}
                   className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     active
-                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
                   }`}
                 >
@@ -148,7 +155,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             >
               <Search className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Search</span>
-              <kbd className="hidden lg:inline rounded-sm bg-slate-200 px-1 text-[10px] font-mono text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              <kbd className="hidden lg:inline rounded-sm bg-slate-200 px-1 text-[10px] font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                 ⌘K
               </kbd>
             </button>
@@ -165,7 +172,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
 
             <button
               type="button"
-              onClick={() => setDarkMode((d) => !d)}
+              onClick={handleToggleTheme}
               className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               title="Toggle theme"
               aria-label="Toggle theme"
@@ -258,7 +265,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
               type="button"
               onClick={() => handleSelectTab(item.key)}
               className={`flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium ${
-                active ? 'text-amber-500' : 'text-slate-500 dark:text-slate-400'
+                active ? 'text-amber-700 dark:text-amber-400' : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               <Icon className="h-4 w-4" />
@@ -269,7 +276,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
         <button
           type="button"
           onClick={() => setShowSearch(true)}
-          className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium text-slate-500 dark:text-slate-400"
+          className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium text-slate-600 dark:text-slate-400"
         >
           <Search className="h-4 w-4" />
           Search
