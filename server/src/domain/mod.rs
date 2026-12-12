@@ -1,3 +1,4 @@
+pub mod accessory_catalog;
 pub mod slot_validation;
 pub mod upgrade_planner;
 pub mod upload_safety;

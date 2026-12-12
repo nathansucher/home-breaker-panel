@@ -246,8 +246,15 @@ export function computeFixtureLabelPlacements(
         : Math.max(halfW + edgeMargin, Math.min(canvasWidth - halfW - edgeMargin, pos.x));
     const dx = clampedX - pos.x;
 
-    const hasBadge = Boolean(fix.breaker_slots_summary);
-    const candidates = [25, hasBadge ? -29 : -23, 40, hasBadge ? -44 : -38];
+    const hasTopBadge = Boolean(
+      fix.breaker_slots_summary || fix.total_load_amps > 0
+    );
+    const candidates = [
+      25,
+      hasTopBadge ? -29 : -23,
+      40,
+      hasTopBadge ? -44 : -38,
+    ];
 
     let bestDy = candidates[0];
     let bestScore = Infinity;

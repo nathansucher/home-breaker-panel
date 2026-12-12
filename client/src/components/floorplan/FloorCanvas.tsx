@@ -13,6 +13,7 @@ import {
   FloorDetail,
   Point2D,
   Room,
+  formatAmps,
 } from '../../types/floor';
 import { safeHexColor } from '../../utils/color';
 import {
@@ -1172,7 +1173,13 @@ export function FloorCanvas({
                   onEditFixture(fix);
                 }}
               >
-                <title>{fix.name}</title>
+                <title>
+                  {fix.accessories.length > 0
+                    ? `${fix.name} — ${formatAmps(fix.total_load_amps)}A (${fix.accessories
+                        .map((a) => `${a.name} ×${a.quantity}`)
+                        .join(', ')})`
+                    : fix.name}
+                </title>
                 {(isSelected || isHighlighted) && (
                   <circle
                     r={21}
@@ -1236,6 +1243,37 @@ export function FloorCanvas({
                     strokeWidth={1.5}
                   />
                 )}
+
+                {/* Outlet accessory load badge */}
+                {fix.total_load_amps > 0 && (() => {
+                  const loadLabel = `${formatAmps(fix.total_load_amps)}A`;
+                  const pillWidth = Math.max(26, Math.ceil(loadLabel.length * 5.2 + 8));
+                  return (
+                    <g transform="translate(-2, -13)">
+                      <rect
+                        x={-pillWidth}
+                        y={-7}
+                        width={pillWidth}
+                        height={14}
+                        rx={4}
+                        fill="#0f172a"
+                        stroke="#f59e0b"
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={-pillWidth / 2}
+                        y={1}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fill="#fbbf24"
+                        fontSize="7.5"
+                        fontWeight="700"
+                      >
+                        {loadLabel}
+                      </text>
+                    </g>
+                  );
+                })()}
 
                 {/* De-cluttered fixture label pill */}
                 <g
