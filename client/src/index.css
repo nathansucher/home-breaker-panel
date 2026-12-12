@@ -9,6 +9,7 @@
   --hbp-canvas-room-opacity: 0.22;
   --hbp-canvas-room-stroke: #64748b;
   --hbp-canvas-room-text: #0f172a;
+  --hbp-canvas-room-halo: #f8fafc;
   --hbp-canvas-selection: #d97706;
   --hbp-canvas-handle-stroke: #ffffff;
   --hbp-canvas-poly-start: #059669;
@@ -16,6 +17,8 @@
   --hbp-canvas-pin-fill: #ffffff;
   --hbp-canvas-pin-text: #0f172a;
   --hbp-canvas-badge-stroke: #334155;
+  --hbp-canvas-label-fill: #ffffff;
+  --hbp-canvas-label-stroke: #cbd5e1;
   --hbp-canvas-label-text: #1e293b;
   --hbp-canvas-load-fill: #fef3c7;
   --hbp-canvas-load-stroke: #d97706;
@@ -29,6 +32,7 @@
   --hbp-canvas-room-opacity: 0.32;
   --hbp-canvas-room-stroke: #94a3b8;
   --hbp-canvas-room-text: #e2e8f0;
+  --hbp-canvas-room-halo: #0f172a;
   --hbp-canvas-selection: #fbbf24;
   --hbp-canvas-handle-stroke: #0f172a;
   --hbp-canvas-poly-start: #10b981;
@@ -36,6 +40,8 @@
   --hbp-canvas-pin-fill: #0f172a;
   --hbp-canvas-pin-text: #f8fafc;
   --hbp-canvas-badge-stroke: #0f172a;
+  --hbp-canvas-label-fill: #0f172a;
+  --hbp-canvas-label-stroke: #1e293b;
   --hbp-canvas-label-text: #cbd5e1;
   --hbp-canvas-load-fill: #0f172a;
   --hbp-canvas-load-stroke: #f59e0b;

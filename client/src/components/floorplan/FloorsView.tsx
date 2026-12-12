@@ -3,13 +3,17 @@ import {
   ArrowUpRight,
   Flame,
   Grid,
+  Hand,
   Layers,
   Lock,
   MapPin,
+  Maximize2,
   MousePointer,
   Palette,
+  Pencil,
   Pentagon,
   Plus,
+  Repeat,
   Settings2,
   Square,
   Unlock,
@@ -36,7 +40,12 @@ import {
 } from '../../types/floor';
 import { getUpstreamGfciChain, polygonBounds } from '../../utils/floorGeometry';
 import { FixtureEditorModal } from './FixtureEditorModal';
-import { FloorCanvas, FloorToolMode } from './FloorCanvas';
+import {
+  FloorCanvas,
+  FloorToolMode,
+  MAX_CANVAS_ZOOM,
+  MIN_CANVAS_ZOOM,
+} from './FloorCanvas';
 import { FloorEditorModal } from './FloorEditorModal';
 import { RoomEditorModal } from './RoomEditorModal';
 
@@ -64,6 +73,7 @@ export function FloorsView({
   const [error, setError] = useState<string | null>(null);
 
   const [toolMode, setToolMode] = useState<FloorToolMode>('select');
+  const [stickyTool, setStickyTool] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [movePinsWithRoom, setMovePinsWithRoom] = useState(true);
@@ -71,6 +81,7 @@ export function FloorsView({
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [generatorOnly, setGeneratorOnly] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [fitNonce, setFitNonce] = useState(0);
 
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(
     initialSelectedRoomId
@@ -181,8 +192,11 @@ export function FloorsView({
         color: '#334155',
         notes: '',
       });
-      setToolMode('select');
+      if (!stickyTool) {
+        setToolMode('select');
+      }
       await refreshAll(detail.id);
+      setSelectedFixtureId(null);
       setSelectedRoomId(created.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to create room.');
@@ -201,8 +215,11 @@ export function FloorsView({
         color: '#334155',
         notes: '',
       });
-      setToolMode('select');
+      if (!stickyTool) {
+        setToolMode('select');
+      }
       await refreshAll(detail.id);
+      setSelectedFixtureId(null);
       setSelectedRoomId(created.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to create polygon room.');
@@ -265,7 +282,7 @@ export function FloorsView({
 
   if (loading) {
     return (
-      <div className="py-12 text-center text-sm text-slate-400">
+      <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
         Loading floor plans...
       </div>
     );
@@ -285,7 +302,7 @@ export function FloorsView({
                 onClick={() => selectFloor(f.id)}
                 className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   active
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                 }`}
               >
@@ -293,7 +310,7 @@ export function FloorsView({
                 <span>{f.name}</span>
                 {f.unassigned_fixture_count > 0 && (
                   <span
-                    className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-500"
+                    className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
                     title="Unassigned fixtures"
                   >
                     {f.unassigned_fixture_count}
@@ -326,7 +343,7 @@ export function FloorsView({
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-500">
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-400">
           {error}
         </div>
       )}
@@ -335,7 +352,7 @@ export function FloorsView({
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900">
           <Layers className="mx-auto mb-3 h-10 w-10 text-amber-500/80" />
           <h2 className="text-base font-semibold mb-1">No Floors Created Yet</h2>
-          <p className="mx-auto mb-5 max-w-md text-xs text-slate-500 dark:text-slate-400">
+          <p className="mx-auto mb-5 max-w-md text-xs text-slate-600 dark:text-slate-400">
             Add your Basement, 1st Floor, or Garage to draw rooms, optionally upload a blueprint image, and map every outlet, light, and panel location.
           </p>
           <button
@@ -355,6 +372,7 @@ export function FloorsView({
               {(
                 [
                   { mode: 'select', label: 'Select', icon: MousePointer },
+                  { mode: 'pan', label: 'Pan', icon: Hand },
                   { mode: 'draw_room', label: 'Draw Room', icon: Square },
                   { mode: 'draw_polygon', label: 'L/Poly Room', icon: Pentagon },
                   { mode: 'place_pin', label: 'Place Pin', icon: MapPin },
@@ -362,12 +380,19 @@ export function FloorsView({
               ).map((tool) => {
                 const Icon = tool.icon;
                 const active = toolMode === tool.mode;
+                const allowedInReadOnly =
+                  tool.mode === 'select' || tool.mode === 'pan';
                 return (
                   <button
                     key={tool.mode}
                     type="button"
-                    disabled={readOnly && tool.mode !== 'select'}
+                    disabled={readOnly && !allowedInReadOnly}
                     onClick={() => setToolMode(tool.mode)}
+                    title={
+                      tool.mode === 'pan'
+                        ? 'Drag canvas to pan (or hold Space + drag in any mode)'
+                        : undefined
+                    }
                     className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
                       active
                         ? 'bg-amber-500 text-slate-950 font-semibold'
@@ -379,18 +404,36 @@ export function FloorsView({
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                aria-pressed={stickyTool}
+                onClick={() => setStickyTool((v) => !v)}
+                title="Keep Draw Room, L/Poly Room, or Place Pin active after each placement"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  stickyTool
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                Keep Tool
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
-                  setReadOnly((r) => !r);
-                  setToolMode('select');
+                  const next = !readOnly;
+                  setReadOnly(next);
+                  if (next && toolMode !== 'pan') {
+                    setToolMode('select');
+                  }
                 }}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   readOnly
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-300 dark:border-slate-700'
                 }`}
                 title="Lock layout to prevent accidental drags (ideal on mobile)"
@@ -404,8 +447,8 @@ export function FloorsView({
                 onClick={() => setMovePinsWithRoom((v) => !v)}
                 className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   movePinsWithRoom
-                    ? 'border-sky-500/50 bg-sky-500/10 text-sky-600 dark:text-sky-300'
-                    : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                    ? 'border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                    : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-400'
                 }`}
                 title="Move contained fixture pins when dragging a room"
               >
@@ -430,7 +473,7 @@ export function FloorsView({
                 onClick={() => setColorByCircuit((v) => !v)}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   colorByCircuit
-                    ? 'border-indigo-500/50 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
+                    ? 'border-indigo-500/50 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
                     : 'border-slate-300 dark:border-slate-700'
                 }`}
                 title="Color fixture pins by their assigned breaker circuit color (instead of fixture type)"
@@ -444,7 +487,7 @@ export function FloorsView({
                 onClick={() => setUnassignedOnly((v) => !v)}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   unassignedOnly
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-300 dark:border-slate-700'
                 }`}
               >
@@ -459,7 +502,7 @@ export function FloorsView({
                 onClick={() => setGeneratorOnly((v) => !v)}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   generatorOnly
-                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : 'border-slate-300 dark:border-slate-700'
                 }`}
                 title="Highlight only fixtures on generator-backed circuits (dims others)"
@@ -468,10 +511,17 @@ export function FloorsView({
                 Gen
               </button>
 
-              <div className="flex items-center gap-1 rounded-lg border border-slate-300 px-1.5 py-1 dark:border-slate-700">
+              <div
+                className="flex items-center gap-1 rounded-lg border border-slate-300 px-1.5 py-1 dark:border-slate-700"
+                title="Ctrl/Cmd + Scroll on canvas to zoom, Space + Drag or Pan tool to pan"
+              >
                 <button
                   type="button"
-                  onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+                  onClick={() =>
+                    setZoom((z) =>
+                      Math.max(MIN_CANVAS_ZOOM, Number((z - 0.15).toFixed(2)))
+                    )
+                  }
                   className="p-0.5 hover:text-amber-500"
                   aria-label="Zoom out"
                 >
@@ -482,11 +532,32 @@ export function FloorsView({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setZoom((z) => Math.min(2.0, Number((z + 0.15).toFixed(2))))}
+                  onClick={() =>
+                    setZoom((z) =>
+                      Math.min(MAX_CANVAS_ZOOM, Number((z + 0.15).toFixed(2)))
+                    )
+                  }
                   className="p-0.5 hover:text-amber-500"
                   aria-label="Zoom in"
                 >
                   <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(1)}
+                  className="ml-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  title="Reset zoom to 100%"
+                >
+                  100%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFitNonce((n) => n + 1)}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  title="Fit entire floor plan inside viewport (Ctrl/Cmd + Scroll to zoom)"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  Fit
                 </button>
               </div>
             </div>
@@ -501,6 +572,8 @@ export function FloorsView({
             unassignedOnly={unassignedOnly}
             generatorOnly={generatorOnly}
             zoom={zoom}
+            fitNonce={fitNonce}
+            onZoomChange={setZoom}
             selectedRoomId={selectedRoomId}
             selectedFixtureId={selectedFixtureId}
             onSelectRoom={(r) => setSelectedRoomId(r?.id ?? null)}
@@ -513,7 +586,9 @@ export function FloorsView({
             onCreatePolygonRoom={handleCreatePolygonRoom}
             onMoveResizeRoom={handleMoveResizeRoom}
             onPlacePin={(x, y) => {
-              setToolMode('select');
+              if (!stickyTool) {
+                setToolMode('select');
+              }
               setFixtureModal({ fixture: null, pos: { x, y } });
             }}
             onMoveFixture={handleMoveFixture}
@@ -529,7 +604,7 @@ export function FloorsView({
                     {FIXTURE_TYPE_META[selectedFixture.fixture_type].label}
                   </span>
                   {selectedFixture.room_name && (
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-slate-600 dark:text-slate-400">
                       Room: {selectedFixture.room_name}
                     </span>
                   )}
@@ -543,13 +618,13 @@ export function FloorsView({
                       {selectedFixture.breaker_label || 'Unnamed'})
                     </span>
                   ) : selectedFixture.fixture_type !== 'panel_location' ? (
-                    <span className="text-amber-500 font-medium">
-                      Unassigned — double-click pin to link to a breaker
+                    <span className="font-medium text-amber-700 dark:text-amber-400">
+                      Unassigned — click Edit Pin or double-click pin to link to a breaker
                     </span>
                   ) : null}
 
                   {gfciChain.length > 0 && (
-                    <span className="text-cyan-500 font-medium">
+                    <span className="font-medium text-cyan-700 dark:text-cyan-400">
                       → Protected by{' '}
                       {gfciChain.map((g) => g.name).join(' → ')}
                     </span>
@@ -578,7 +653,7 @@ export function FloorsView({
                   <button
                     type="button"
                     onClick={() => onOpenPanel(selectedFixture.linked_panel_id!)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-400 hover:bg-indigo-500/25"
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/25 dark:text-indigo-300"
                   >
                     Open {selectedFixture.linked_panel_name || 'Panel'}
                     <ArrowUpRight className="h-3.5 w-3.5" />
@@ -590,7 +665,7 @@ export function FloorsView({
                     onClick={() =>
                       onOpenPanel(selectedFixture.panel_id!, selectedFixture.breaker_id)
                     }
-                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-500 hover:bg-amber-500/25"
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
                   >
                     Inspect Breaker
                     <ArrowUpRight className="h-3.5 w-3.5" />
@@ -604,8 +679,9 @@ export function FloorsView({
                       pos: { x: selectedFixture.x, y: selectedFixture.y },
                     })
                   }
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
                 >
+                  <Pencil className="h-3.5 w-3.5" />
                   Edit Pin
                 </button>
               </div>
@@ -631,10 +707,32 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setEditingRoom(selectedRoom)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
               >
+                <Pencil className="h-3.5 w-3.5" />
                 Edit Room
               </button>
+            </div>
+          )}
+
+          {!selectedFixture && !selectedRoom && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white/85 px-3.5 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
+              <span>
+                {toolMode === 'pan'
+                  ? 'Pan tool active: drag canvas to move around. Ctrl/Cmd + Scroll to zoom.'
+                  : toolMode === 'draw_room'
+                    ? 'Draw Room: click and drag on the canvas to create a rectangular room.'
+                    : toolMode === 'draw_polygon'
+                      ? 'L/Poly Room: click points to outline a room, then click start, double-click, or press Finish (Esc to cancel).'
+                      : toolMode === 'place_pin'
+                        ? 'Place Pin: click anywhere on the canvas to add a fixture.'
+                        : 'Tip: Click any room or fixture pin to inspect and edit, or double-click to open its editor. Hold Space + Drag to pan, Ctrl/Cmd + Scroll to zoom.'}
+              </span>
+              {stickyTool && (
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  Keep Tool active
+                </span>
+              )}
             </div>
           )}
         </>
