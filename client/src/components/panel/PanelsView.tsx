@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   Cpu,
   Flame,
   Info,
@@ -9,9 +10,10 @@ import {
   Settings2,
   ShieldAlert,
 } from 'lucide-react';
-import { getPanel, listPanels } from '../../api/panels';
+import { getPanel, listPanels, updateBreaker } from '../../api/panels';
 import { ApiError } from '../../api/client';
 import { Breaker, BusSection, PanelDetail, PanelSummary } from '../../types/panel';
+import { findFirstOpenSlot } from '../../utils/panelGeometry';
 import { AccessoriesDrawer } from './AccessoriesDrawer';
 import { BreakerEditorModal } from './BreakerEditorModal';
 import { PanelBoard } from './PanelBoard';
@@ -21,6 +23,7 @@ import { PrintDirectory } from './PrintDirectory';
 interface PanelsViewProps {
   initialPanelId?: string | null;
   initialSelectedBreakerId?: string | null;
+  initialSelectedAccessoryId?: string | null;
   jumpNonce?: number | null;
   onJumpConsumed?: (nonce: number) => void;
 }
@@ -28,13 +31,18 @@ interface PanelsViewProps {
 export function PanelsView({
   initialPanelId = null,
   initialSelectedBreakerId = null,
+  initialSelectedAccessoryId = null,
   jumpNonce = null,
   onJumpConsumed,
 }: PanelsViewProps = {}) {
   const [panels, setPanels] = useState<PanelSummary[]>([]);
+  const [statusFilter, setStatusFilter] = useState<'active' | 'archived'>('active');
   const [selectedId, setSelectedId] = useState<string | null>(initialPanelId);
   const [highlightedBreakerId, setHighlightedBreakerId] = useState<string | null>(
     initialSelectedBreakerId
+  );
+  const [highlightedAccessoryId, setHighlightedAccessoryId] = useState<string | null>(
+    initialSelectedAccessoryId
   );
   const [detail, setDetail] = useState<PanelDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,74 +58,171 @@ export function PanelsView({
     busSection: BusSection;
   } | null>(null);
 
+  const statusFilterRef = useRef<'active' | 'archived'>(statusFilter);
+  statusFilterRef.current = statusFilter;
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
   const refreshSeqRef = useRef(0);
   const didLoadRef = useRef(false);
   const appliedJumpNonceRef = useRef<number | null>(null);
+  const togglingIdsRef = useRef(new Set<string>());
 
-  const refreshAll = useCallback(async (preferPanelId?: string | null) => {
-    const seq = ++refreshSeqRef.current;
-    try {
-      setError(null);
-      const list = await listPanels('active');
-      if (seq !== refreshSeqRef.current) return;
-      setPanels(list);
-
-      const targetId =
-        preferPanelId && list.some((p) => p.id === preferPanelId)
-          ? preferPanelId
-          : list[0]?.id ?? null;
-
-      setSelectedId(targetId);
-      if (targetId) {
-        const d = await getPanel(targetId);
+  const refreshAll = useCallback(
+    async (
+      preferPanelId?: string | null,
+      statusOverride?: 'active' | 'archived'
+    ) => {
+      const seq = ++refreshSeqRef.current;
+      const targetStatus = statusOverride ?? statusFilterRef.current;
+      try {
+        setError(null);
+        const list = await listPanels(targetStatus);
         if (seq !== refreshSeqRef.current) return;
-        setDetail(d);
-      } else {
-        setDetail(null);
+        setPanels(list);
+
+        const targetId =
+          preferPanelId && list.some((p) => p.id === preferPanelId)
+            ? preferPanelId
+            : list[0]?.id ?? null;
+
+        selectedIdRef.current = targetId;
+        setSelectedId(targetId);
+        if (targetId) {
+          const d = await getPanel(targetId);
+          if (seq !== refreshSeqRef.current) return;
+          setDetail(d);
+        } else {
+          setDetail(null);
+        }
+      } catch (err) {
+        if (seq === refreshSeqRef.current) {
+          setError(err instanceof ApiError ? err.message : 'Failed to load panels.');
+        }
+      } finally {
+        if (seq === refreshSeqRef.current) {
+          setLoading(false);
+        }
       }
-    } catch (err) {
-      if (seq === refreshSeqRef.current) {
-        setError(err instanceof ApiError ? err.message : 'Failed to load panels.');
-      }
-    } finally {
-      if (seq === refreshSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     if (jumpNonce != null) {
       if (appliedJumpNonceRef.current === jumpNonce) return;
       appliedJumpNonceRef.current = jumpNonce;
       didLoadRef.current = true;
-      refreshAll(initialPanelId);
+      setStatusFilter('active');
+      statusFilterRef.current = 'active';
+      void refreshAll(initialPanelId, 'active');
       setHighlightedBreakerId(initialSelectedBreakerId);
+      setHighlightedAccessoryId(initialSelectedAccessoryId);
       onJumpConsumed?.(jumpNonce);
       return;
     }
 
     if (!didLoadRef.current) {
       didLoadRef.current = true;
-      refreshAll(initialPanelId);
+      setStatusFilter('active');
+      statusFilterRef.current = 'active';
+      void refreshAll(initialPanelId, 'active');
       setHighlightedBreakerId(initialSelectedBreakerId);
+      setHighlightedAccessoryId(initialSelectedAccessoryId);
     }
-  }, [refreshAll, initialPanelId, initialSelectedBreakerId, jumpNonce, onJumpConsumed]);
+  }, [
+    refreshAll,
+    initialPanelId,
+    initialSelectedBreakerId,
+    initialSelectedAccessoryId,
+    jumpNonce,
+    onJumpConsumed,
+  ]);
+
+  async function handleStatusFilterChange(nextStatus: 'active' | 'archived') {
+    if (nextStatus === statusFilter) return;
+    setStatusFilter(nextStatus);
+    statusFilterRef.current = nextStatus;
+    setHighlightedBreakerId(null);
+    setHighlightedAccessoryId(null);
+    setBreakerModalState(null);
+    setShowPanelModal(null);
+    await refreshAll(null, nextStatus);
+  }
 
   async function selectPanel(id: string) {
     const seq = ++refreshSeqRef.current;
+    selectedIdRef.current = id;
     setSelectedId(id);
     setHighlightedBreakerId(null);
+    setHighlightedAccessoryId(null);
     try {
       const d = await getPanel(id);
       if (seq !== refreshSeqRef.current) return;
       setDetail(d);
+      if (
+        (d.status === 'active' || d.status === 'archived') &&
+        d.status !== statusFilterRef.current
+      ) {
+        setStatusFilter(d.status);
+        statusFilterRef.current = d.status;
+        const list = await listPanels(d.status);
+        if (seq !== refreshSeqRef.current) return;
+        setPanels(list);
+      }
     } catch (err) {
       if (seq === refreshSeqRef.current) {
         setError(err instanceof ApiError ? err.message : 'Failed to load panel.');
       }
     }
   }
+
+  async function handleToggleBreaker(breaker: Breaker) {
+    if (!detail || detail.status !== 'active') return;
+    if (togglingIdsRef.current.has(breaker.id)) return;
+    const targetPanelId = detail.id;
+    togglingIdsRef.current.add(breaker.id);
+    setError(null);
+    try {
+      await updateBreaker(breaker.id, {
+        bus_section: breaker.bus_section,
+        handle_tie_group: breaker.handle_tie_group,
+        poles: breaker.poles,
+        amperage: breaker.amperage,
+        circuit_voltage: breaker.circuit_voltage,
+        wire_gauge: breaker.wire_gauge,
+        conductor_material: breaker.conductor_material,
+        is_grounded: breaker.is_grounded,
+        is_generator_backed: breaker.is_generator_backed,
+        protection_type: breaker.protection_type,
+        device_role: breaker.device_role,
+        target_panel_id: breaker.target_panel_id,
+        label: breaker.label,
+        category: breaker.category,
+        color: breaker.color,
+        is_on: !breaker.is_on,
+        notes: breaker.notes,
+        slots: breaker.slots,
+      });
+      const refreshed = await getPanel(targetPanelId);
+      if (targetPanelId === selectedIdRef.current) {
+        setDetail(refreshed);
+      }
+    } catch (err) {
+      if (targetPanelId === selectedIdRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to toggle breaker.');
+      }
+    } finally {
+      togglingIdsRef.current.delete(breaker.id);
+    }
+  }
+
+  function focusBreaker(breakerId: string) {
+    setHighlightedBreakerId(breakerId);
+    const el = document.querySelector(`[data-breaker-id="${CSS.escape(breakerId)}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  const isReadOnly = Boolean(detail && detail.status !== 'active');
 
   if (loading) {
     return (
@@ -132,6 +237,32 @@ export function PanelsView({
       {/* Top Panel Selector & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => void handleStatusFilterChange('active')}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                statusFilter === 'active'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Active
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleStatusFilterChange('archived')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                statusFilter === 'archived'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <Archive className="h-3 w-3" />
+              Archived
+            </button>
+          </div>
+
           {panels.map((p) => {
             const active = p.id === selectedId;
             return (
@@ -154,14 +285,16 @@ export function PanelsView({
             );
           })}
 
-          <button
-            type="button"
-            onClick={() => setShowPanelModal('create')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Panel
-          </button>
+          {statusFilter === 'active' && (
+            <button
+              type="button"
+              onClick={() => setShowPanelModal('create')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Panel
+            </button>
+          )}
         </div>
 
         {detail && (
@@ -179,21 +312,24 @@ export function PanelsView({
               Generator-Backed
             </button>
 
-            <button
-              type="button"
-              onClick={() =>
-                setBreakerModalState({
-                  breaker: null,
-                  slot: 1,
-                  half: 'A',
-                  busSection: detail.bus_type === 'split_bus' ? 'upper' : 'main',
-                })
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add Breaker
-            </button>
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  const open = findFirstOpenSlot(detail);
+                  setBreakerModalState({
+                    breaker: null,
+                    slot: open.slot,
+                    half: open.half,
+                    busSection: open.busSection,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Breaker
+              </button>
+            )}
 
             <button
               type="button"
@@ -204,14 +340,16 @@ export function PanelsView({
               Print Directory
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowPanelModal('edit')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              Panel Settings
-            </button>
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={() => setShowPanelModal('edit')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                Panel Settings
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -223,23 +361,49 @@ export function PanelsView({
       )}
 
       {!detail ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900">
-          <Cpu className="mx-auto mb-3 h-10 w-10 text-amber-500/80" />
-          <h2 className="text-base font-semibold mb-1">No Electrical Panels Yet</h2>
-          <p className="mx-auto mb-5 max-w-md text-xs text-slate-500 dark:text-slate-400">
-            Create your first panel—start with a Bulldog Pushmatic split-bus preset, a modern 200A main breaker box, or a garage subpanel.
-          </p>
-          <button
-            type="button"
-            onClick={() => setShowPanelModal('create')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-          >
-            <Plus className="h-4 w-4" />
-            Create First Panel
-          </button>
-        </div>
+        statusFilter === 'archived' ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900">
+            <Archive className="mx-auto mb-3 h-10 w-10 text-slate-400" />
+            <h2 className="text-base font-semibold mb-1">No Archived Panels</h2>
+            <p className="mx-auto mb-5 max-w-md text-xs text-slate-500 dark:text-slate-400">
+              Panels replaced during a completed upgrade cutover are archived here in read-only mode for historical reference.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleStatusFilterChange('active')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              Back to Active Panels
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900">
+            <Cpu className="mx-auto mb-3 h-10 w-10 text-amber-500/80" />
+            <h2 className="text-base font-semibold mb-1">No Electrical Panels Yet</h2>
+            <p className="mx-auto mb-5 max-w-md text-xs text-slate-500 dark:text-slate-400">
+              Create your first panel—start with a Bulldog Pushmatic split-bus preset, a modern 200A main breaker box, or a garage subpanel.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowPanelModal('create')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              <Plus className="h-4 w-4" />
+              Create First Panel
+            </button>
+          </div>
+        )
       ) : (
         <>
+          {isReadOnly && (
+            <div className="flex items-center gap-2.5 rounded-xl border border-slate-300 bg-slate-100 px-4 py-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+              <Archive className="h-4 w-4 shrink-0 text-slate-500" />
+              <span>
+                <strong>Archived Panel (Read-Only):</strong> Breakers, accessories, and panel settings are preserved for reference and cannot be edited.
+              </span>
+            </div>
+          )}
+
           {/* Split-bus safety banner */}
           {detail.bus_type === 'split_bus' && (
             <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
@@ -259,23 +423,47 @@ export function PanelsView({
               <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Electrical &amp; NEC Sanity Checks ({detail.warnings.length})
               </div>
-              {detail.warnings.map((w, i) => (
-                <div
-                  key={`${w.code}-${i}`}
-                  className={`flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs ${
-                    w.severity === 'warning'
-                      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                      : 'bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                  }`}
-                >
-                  {w.severity === 'warning' ? (
+              {detail.warnings.map((w, i) => {
+                const toneClass =
+                  w.severity === 'warning'
+                    ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'bg-sky-500/10 text-sky-700 dark:text-sky-300';
+                const icon =
+                  w.severity === 'warning' ? (
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                   ) : (
                     <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                  )}
-                  <span>{w.message}</span>
-                </div>
-              ))}
+                  );
+
+                if (w.breaker_id) {
+                  return (
+                    <button
+                      key={`${w.code}-${i}`}
+                      type="button"
+                      onClick={() => focusBreaker(w.breaker_id!)}
+                      className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:ring-1 hover:ring-amber-500/50 ${toneClass}`}
+                    >
+                      <span className="flex items-start gap-2">
+                        {icon}
+                        <span>{w.message}</span>
+                      </span>
+                      <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide opacity-75">
+                        Locate
+                      </span>
+                    </button>
+                  );
+                }
+
+                return (
+                  <div
+                    key={`${w.code}-${i}`}
+                    className={`flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs ${toneClass}`}
+                  >
+                    {icon}
+                    <span>{w.message}</span>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -285,21 +473,32 @@ export function PanelsView({
               warnings={detail.warnings}
               selectedBreakerId={highlightedBreakerId}
               generatorOnlyFilter={generatorOnly}
-              onSelectBreaker={(breaker) =>
+              readOnly={isReadOnly}
+              onSelectBreaker={(breaker) => {
+                if (isReadOnly) {
+                  setHighlightedBreakerId((prev) =>
+                    prev === breaker.id ? null : breaker.id
+                  );
+                  return;
+                }
                 setBreakerModalState({
                   breaker,
                   slot: breaker.slots[0]?.slot_number ?? 1,
                   half: breaker.slots[0]?.half_slot ?? 'A',
                   busSection: breaker.bus_section,
-                })
-              }
-              onClickEmptySlot={(slot, half, busSection) =>
-                setBreakerModalState({
-                  breaker: null,
-                  slot,
-                  half,
-                  busSection,
-                })
+                });
+              }}
+              onToggleBreaker={isReadOnly ? undefined : handleToggleBreaker}
+              onClickEmptySlot={
+                isReadOnly
+                  ? undefined
+                  : (slot, half, busSection) =>
+                      setBreakerModalState({
+                        breaker: null,
+                        slot,
+                        half,
+                        busSection,
+                      })
               }
               onJumpToPanel={(pid) => selectPanel(pid)}
             />
@@ -308,6 +507,8 @@ export function PanelsView({
               <AccessoriesDrawer
                 key={detail.id}
                 panel={detail}
+                readOnly={isReadOnly}
+                highlightedAccessoryId={highlightedAccessoryId}
                 onChanged={() => refreshAll(detail.id)}
               />
 

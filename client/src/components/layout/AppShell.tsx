@@ -36,11 +36,13 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   const [panelJump, setPanelJump] = useState<{
     panelId: string;
     breakerId: string | null;
+    accessoryId?: string | null;
     nonce: number;
   } | null>(null);
   const [floorJump, setFloorJump] = useState<{
     floorId: string;
     fixtureId: string | null;
+    roomId?: string | null;
     nonce: number;
   } | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -199,6 +201,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             key={`panels-${refreshNonce}`}
             initialPanelId={panelJump?.panelId ?? null}
             initialSelectedBreakerId={panelJump?.breakerId ?? null}
+            initialSelectedAccessoryId={panelJump?.accessoryId ?? null}
             jumpNonce={panelJump?.nonce ?? null}
             onJumpConsumed={handlePanelJumpConsumed}
           />
@@ -209,10 +212,16 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             key={`floors-${refreshNonce}`}
             initialFloorId={floorJump?.floorId ?? null}
             initialSelectedFixtureId={floorJump?.fixtureId ?? null}
+            initialSelectedRoomId={floorJump?.roomId ?? null}
             jumpNonce={floorJump?.nonce ?? null}
             onJumpConsumed={handleFloorJumpConsumed}
             onOpenPanel={(panelId, breakerId = null) => {
-              setPanelJump({ panelId, breakerId, nonce: ++jumpSeqRef.current });
+              setPanelJump({
+                panelId,
+                breakerId,
+                accessoryId: null,
+                nonce: ++jumpSeqRef.current,
+              });
               setActiveTab('panels');
             }}
           />
@@ -269,12 +278,22 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
 
       {showSearch && (
         <SearchPalette
-          onSelectPanel={(panelId, breakerId = null) => {
-            setPanelJump({ panelId, breakerId, nonce: ++jumpSeqRef.current });
+          onSelectPanel={(panelId, breakerId = null, accessoryId = null) => {
+            setPanelJump({
+              panelId,
+              breakerId,
+              accessoryId,
+              nonce: ++jumpSeqRef.current,
+            });
             setActiveTab('panels');
           }}
-          onSelectFloor={(floorId, fixtureId = null) => {
-            setFloorJump({ floorId, fixtureId, nonce: ++jumpSeqRef.current });
+          onSelectFloor={(floorId, fixtureId = null, roomId = null) => {
+            setFloorJump({
+              floorId,
+              fixtureId,
+              roomId,
+              nonce: ++jumpSeqRef.current,
+            });
             setActiveTab('floors');
           }}
           onClose={() => setShowSearch(false)}

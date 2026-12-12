@@ -41,6 +41,7 @@ import { RoomEditorModal } from './RoomEditorModal';
 interface FloorsViewProps {
   initialFloorId?: string | null;
   initialSelectedFixtureId?: string | null;
+  initialSelectedRoomId?: string | null;
   jumpNonce?: number | null;
   onJumpConsumed?: (nonce: number) => void;
   onOpenPanel?: (panelId: string, breakerId?: string | null) => void;
@@ -49,6 +50,7 @@ interface FloorsViewProps {
 export function FloorsView({
   initialFloorId = null,
   initialSelectedFixtureId = null,
+  initialSelectedRoomId = null,
   jumpNonce = null,
   onJumpConsumed,
   onOpenPanel,
@@ -68,7 +70,9 @@ export function FloorsView({
   const [generatorOnly, setGeneratorOnly] = useState(false);
   const [zoom, setZoom] = useState(1);
 
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(
+    initialSelectedRoomId
+  );
   const [selectedFixtureId, setSelectedFixtureId] = useState<string | null>(
     initialSelectedFixtureId
   );
@@ -122,7 +126,7 @@ export function FloorsView({
       appliedJumpNonceRef.current = jumpNonce;
       didLoadRef.current = true;
       refreshAll(initialFloorId);
-      setSelectedRoomId(null);
+      setSelectedRoomId(initialSelectedRoomId);
       setSelectedFixtureId(initialSelectedFixtureId);
       onJumpConsumed?.(jumpNonce);
       return;
@@ -131,9 +135,17 @@ export function FloorsView({
     if (!didLoadRef.current) {
       didLoadRef.current = true;
       refreshAll(initialFloorId);
+      setSelectedRoomId(initialSelectedRoomId);
       setSelectedFixtureId(initialSelectedFixtureId);
     }
-  }, [refreshAll, initialFloorId, initialSelectedFixtureId, jumpNonce, onJumpConsumed]);
+  }, [
+    refreshAll,
+    initialFloorId,
+    initialSelectedFixtureId,
+    initialSelectedRoomId,
+    jumpNonce,
+    onJumpConsumed,
+  ]);
 
   async function selectFloor(id: string) {
     const seq = ++refreshSeqRef.current;
