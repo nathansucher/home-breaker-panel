@@ -151,6 +151,7 @@ pub fn build_router(state: AppState) -> Router {
             "/breakers/{id}",
             put(routes::breakers::update).delete(routes::breakers::delete),
         )
+        .route("/breakers/{id}/loads", get(routes::breakers::get_loads))
         .route(
             "/panels/{id}/accessories",
             post(routes::accessories::create),
@@ -158,6 +159,18 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/accessories/{id}",
             put(routes::accessories::update).delete(routes::accessories::delete),
+        )
+        .route(
+            "/outlet-accessory-catalog",
+            get(routes::outlet_accessories::catalog),
+        )
+        .route(
+            "/fixtures/{id}/accessories",
+            post(routes::outlet_accessories::create),
+        )
+        .route(
+            "/outlet-accessories/{id}",
+            put(routes::outlet_accessories::update).delete(routes::outlet_accessories::delete),
         )
         .route(
             "/floors",

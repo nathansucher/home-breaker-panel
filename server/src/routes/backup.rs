@@ -15,6 +15,10 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::auth::AuthSession;
+use crate::domain::accessory_catalog::{
+    find_catalog_item, outlet_expected_voltage, round_amps, MAX_ACCESSORIES_PER_OUTLET,
+    MAX_ACCESSORY_AMPS, MAX_ACCESSORY_QUANTITY, MIN_ACCESSORY_AMPS, VALID_ACCESSORY_CATEGORIES,
+};
 use crate::domain::slot_validation::{
     validate_breaker_placement, validate_panel_config, BreakerPlacementInput,
     PanelValidationConfig, SlotClaim,
@@ -167,6 +171,21 @@ pub struct BackupFixture {
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupOutletAccessory {
+    pub id: String,
+    pub fixture_id: String,
+    pub catalog_key: Option<String>,
+    pub name: String,
+    pub category: String,
+    pub amps: f64,
+    pub voltage: i64,
+    pub quantity: i64,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct BackupPanelUpgrade {
     pub id: String,
     pub name: String,
@@ -212,6 +231,8 @@ pub struct BackupDocument {
     pub rooms: Vec<BackupRoom>,
     pub fixtures: Vec<BackupFixture>,
     #[serde(default)]
+    pub outlet_accessories: Vec<BackupOutletAccessory>,
+    #[serde(default)]
     pub panel_upgrades: Vec<BackupPanelUpgrade>,
     #[serde(default)]
     pub upgrade_circuit_mappings: Vec<BackupUpgradeMapping>,
@@ -227,6 +248,7 @@ pub struct BackupCounts {
     pub floors: usize,
     pub rooms: usize,
     pub fixtures: usize,
+    pub outlet_accessories: usize,
     pub upgrades: usize,
     pub uploads_restored: usize,
 }
@@ -284,6 +306,11 @@ pub async fn export(
             .await?,
         fixtures: sqlx::query_as::<_, BackupFixture>(
             "SELECT * FROM fixtures ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        outlet_accessories: sqlx::query_as::<_, BackupOutletAccessory>(
+            "SELECT * FROM outlet_accessories ORDER BY created_at ASC",
         )
         .fetch_all(&mut *tx)
         .await?,
@@ -503,6 +530,7 @@ pub async fn import(
             floors: doc.floors.len(),
             rooms: doc.rooms.len(),
             fixtures: doc.fixtures.len(),
+            outlet_accessories: doc.outlet_accessories.len(),
             upgrades: doc.panel_upgrades.len(),
             uploads_restored: filtered_uploads.len(),
         },
@@ -671,9 +699,12 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         panel_cfgs.insert(p.id.as_str(), cfg);
     }
 
-    let mut breaker_panel_ids: HashMap<&str, &str> = HashMap::new();
+    let mut breaker_panel_ids: HashMap<&str, (&str, &str)> = HashMap::new();
     for b in &doc.breakers {
-        if breaker_panel_ids.insert(b.id.as_str(), b.panel_id.as_str()).is_some() {
+        if breaker_panel_ids
+            .insert(b.id.as_str(), (b.panel_id.as_str(), b.device_role.as_str()))
+            .is_some()
+        {
             return Err(AppError::BadRequest(format!(
                 "Duplicate breaker ID '{}' in backup",
                 b.id
@@ -686,7 +717,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
 
     let mut slots_by_breaker: HashMap<&str, Vec<SlotClaim>> = HashMap::new();
     for s in &doc.breaker_slots {
-        let Some(&owner_panel_id) = breaker_panel_ids.get(s.breaker_id.as_str()) else {
+        let Some(&(owner_panel_id, _)) = breaker_panel_ids.get(s.breaker_id.as_str()) else {
             return Err(AppError::BadRequest(format!(
                 "Breaker slot references missing breaker '{}'",
                 s.breaker_id
@@ -757,6 +788,9 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
                 .get(b.id.as_str())
                 .cloned()
                 .unwrap_or_default(),
+            estimated_load_amps: 0.0,
+            has_120v_outlet_fixtures: false,
+            has_240v_outlet_fixtures: false,
         };
 
         let existing = breakers_by_panel.entry(b.panel_id.as_str()).or_default();
@@ -798,7 +832,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
             )));
         }
         if let Some(ref bid) = a.breaker_id {
-            let Some(&owner_pid) = breaker_panel_ids.get(bid.as_str()) else {
+            let Some(&(owner_pid, _)) = breaker_panel_ids.get(bid.as_str()) else {
                 return Err(AppError::BadRequest(format!(
                     "Accessory '{}' references missing breaker '{}'",
                     a.id, bid
@@ -891,7 +925,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
     }
 
     // Validate fixtures: active panel links, room-floor match, and acyclic GFCI chains
-    let mut seen_fixture_ids: HashSet<&str> = HashSet::new();
+    let mut fixture_types: HashMap<&str, &str> = HashMap::new();
     let gfci_parent: HashMap<&str, Option<&str>> = doc
         .fixtures
         .iter()
@@ -899,7 +933,10 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         .collect();
 
     for fx in &doc.fixtures {
-        if !seen_fixture_ids.insert(fx.id.as_str()) {
+        if fixture_types
+            .insert(fx.id.as_str(), fx.fixture_type.as_str())
+            .is_some()
+        {
             return Err(AppError::BadRequest(format!(
                 "Duplicate fixture ID '{}' in backup",
                 fx.id
@@ -931,7 +968,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         validate_finite_coord(fx.y, "Fixture y")?;
 
         if let Some(ref bid) = fx.breaker_id {
-            let Some(&pid) = breaker_panel_ids.get(bid.as_str()) else {
+            let Some(&(pid, role)) = breaker_panel_ids.get(bid.as_str()) else {
                 return Err(AppError::BadRequest(format!(
                     "Fixture '{}' references missing breaker '{}'",
                     fx.id, bid
@@ -941,6 +978,12 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
                 return Err(AppError::BadRequest(format!(
                     "Fixture '{}' links to breaker '{}' on non-active panel '{}'",
                     fx.id, bid, pid
+                )));
+            }
+            if role == "blank" {
+                return Err(AppError::BadRequest(format!(
+                    "Fixture '{}' links to blank filler plate '{}'",
+                    fx.id, bid
                 )));
             }
         }
@@ -969,6 +1012,85 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
             }
             curr = gfci_parent.get(next_id).copied().flatten();
         }
+    }
+
+    // Validate outlet accessories
+    let mut seen_outlet_acc_ids: HashSet<&str> = HashSet::new();
+    let mut acc_count_by_fixture: HashMap<&str, i64> = HashMap::new();
+    for oa in &doc.outlet_accessories {
+        if !seen_outlet_acc_ids.insert(oa.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate outlet accessory ID '{}' in backup",
+                oa.id
+            )));
+        }
+        let Some(&ftype) = fixture_types.get(oa.fixture_id.as_str()) else {
+            return Err(AppError::BadRequest(format!(
+                "Outlet accessory '{}' references missing fixture '{}'",
+                oa.id, oa.fixture_id
+            )));
+        };
+        let Some(expected_voltage) = outlet_expected_voltage(ftype) else {
+            return Err(AppError::BadRequest(format!(
+                "Outlet accessory '{}' attaches to non-outlet fixture '{}'",
+                oa.id, oa.fixture_id
+            )));
+        };
+        if oa.voltage != expected_voltage {
+            return Err(AppError::BadRequest(format!(
+                "Outlet accessory '{}' voltage ({}V) does not match fixture '{}' ({}V)",
+                oa.id, oa.voltage, oa.fixture_id, expected_voltage
+            )));
+        }
+        let count = acc_count_by_fixture
+            .entry(oa.fixture_id.as_str())
+            .or_insert(0);
+        *count += 1;
+        if *count > MAX_ACCESSORIES_PER_OUTLET {
+            return Err(AppError::BadRequest(format!(
+                "Outlet '{}' exceeds maximum of {MAX_ACCESSORIES_PER_OUTLET} accessories",
+                oa.fixture_id
+            )));
+        }
+        if oa.name.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Outlet accessory '{}' has an empty name",
+                oa.id
+            )));
+        }
+        validate_max_len(oa.name.trim(), MAX_NAME_LEN, "Outlet accessory name")?;
+        if let Some(ref ck) = oa.catalog_key {
+            let trimmed_ck = ck.trim();
+            validate_max_len(trimmed_ck, MAX_NAME_LEN, "Catalog key")?;
+            if !trimmed_ck.is_empty()
+                && let Some(item) = find_catalog_item(trimmed_ck)
+                && item.voltage != expected_voltage
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Outlet accessory '{}' catalog_key '{}' ({}V) does not match fixture '{}' ({}V)",
+                    oa.id, trimmed_ck, item.voltage, oa.fixture_id, expected_voltage
+                )));
+            }
+        }
+        if !VALID_ACCESSORY_CATEGORIES.contains(&oa.category.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Outlet accessory '{}' has invalid category '{}'",
+                oa.id, oa.category
+            )));
+        }
+        if !oa.amps.is_finite() || !(MIN_ACCESSORY_AMPS..=MAX_ACCESSORY_AMPS).contains(&oa.amps) {
+            return Err(AppError::BadRequest(format!(
+                "Outlet accessory '{}' has invalid amps {}",
+                oa.id, oa.amps
+            )));
+        }
+        if !(1..=MAX_ACCESSORY_QUANTITY).contains(&oa.quantity) {
+            return Err(AppError::BadRequest(format!(
+                "Outlet accessory '{}' has invalid quantity {}",
+                oa.id, oa.quantity
+            )));
+        }
+        validate_max_len(&oa.notes, MAX_NOTES_LEN, "Outlet accessory notes")?;
     }
 
     // Validate upgrades and pre-cutover snapshots
@@ -1050,6 +1172,7 @@ async fn apply_backup_inside_tx(
         "DELETE FROM upgrade_fixture_overrides",
         "DELETE FROM upgrade_circuit_mappings",
         "DELETE FROM panel_upgrades",
+        "DELETE FROM outlet_accessories",
         "DELETE FROM fixtures",
         "DELETE FROM rooms",
         "DELETE FROM floors",
@@ -1279,6 +1402,37 @@ async fn apply_backup_inside_tx(
                 .await
                 .map_err(|e| map_backup_db_err("Fixture GFCI reference", e))?;
         }
+    }
+
+    for oa in &doc.outlet_accessories {
+        let norm_catalog_key = oa
+            .catalog_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        sqlx::query(
+            r#"
+            INSERT INTO outlet_accessories (
+                id, fixture_id, catalog_key, name, category, amps, voltage,
+                quantity, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&oa.id)
+        .bind(&oa.fixture_id)
+        .bind(norm_catalog_key)
+        .bind(oa.name.trim())
+        .bind(&oa.category)
+        .bind(round_amps(oa.amps))
+        .bind(oa.voltage)
+        .bind(oa.quantity)
+        .bind(&oa.notes)
+        .bind(&oa.created_at)
+        .bind(&oa.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Outlet accessory row", e))?;
     }
 
     // 5. Panel Upgrades, Mappings, Fixture Overrides

@@ -4,6 +4,7 @@ use sqlx::FromRow;
 use crate::domain::slot_validation::{
     BreakerPlacementInput, ElectricalWarning, PanelValidationConfig, SlotClaim,
 };
+use crate::models::floor::OutletAccessoryDto;
 
 #[derive(Debug, Clone, FromRow, Serialize)]
 pub struct PanelRow {
@@ -156,8 +157,29 @@ pub struct BreakerDto {
     pub phase_legs: Vec<String>,
     pub linked_fixture_count: i64,
     pub linked_accessory_count: i64,
+    pub estimated_load_amps: f64,
+    pub outlet_accessory_count: i64,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BreakerFixtureLoadDto {
+    pub fixture_id: String,
+    pub fixture_name: String,
+    pub fixture_type: String,
+    pub room_name: Option<String>,
+    pub floor_name: String,
+    pub total_load_amps: f64,
+    pub accessories: Vec<OutletAccessoryDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BreakerLoadsDto {
+    pub breaker_id: String,
+    pub estimated_load_amps: f64,
+    pub outlet_accessory_count: i64,
+    pub fixtures: Vec<BreakerFixtureLoadDto>,
 }
 
 impl BreakerDto {
@@ -176,6 +198,9 @@ impl BreakerDto {
             device_role: self.device_role.clone(),
             label: self.label.clone(),
             slots: self.slots.clone(),
+            estimated_load_amps: self.estimated_load_amps,
+            has_120v_outlet_fixtures: false,
+            has_240v_outlet_fixtures: false,
         }
     }
 }

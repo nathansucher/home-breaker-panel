@@ -13,7 +13,9 @@ import {
   Breaker,
   ElectricalWarning,
   PanelDetail,
+  getCircuitLoadStatus,
 } from '../../types/panel';
+import { formatAmps } from '../../types/floor';
 import { safeHexColor } from '../../utils/color';
 import {
   formatSlotSummary,
@@ -561,6 +563,10 @@ function BreakerCard({
   const isLowerMain = breaker.device_role === 'lower_bus_main';
   const isSpd = breaker.device_role === 'surge_protector';
   const slotText = formatSlotSummary(breaker.slots);
+  const loadStatus = !isBlank
+    ? getCircuitLoadStatus(breaker.estimated_load_amps, breaker.amperage)
+    : { pct: null, level: 'none' as const };
+  const hasOverloadWarning = warnings.some((w) => w.code === 'circuit_overload');
 
   const displayName =
     breaker.label || (isSpare ? 'Spare' : isBlank ? 'Filler Plate' : 'Unlabeled Circuit');
@@ -691,6 +697,22 @@ function BreakerCard({
                 {breaker.wire_gauge}
               </span>
             )}
+            {loadStatus.level !== 'none' && (
+              <span
+                className={`rounded-sm px-1 text-[9px] font-semibold tabular-nums ${
+                  loadStatus.level === 'overload'
+                    ? 'bg-red-500/15 text-red-600 dark:text-red-300'
+                    : loadStatus.level === 'high'
+                      ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                }`}
+                title="Estimated circuit load from plugged-in outlet accessories"
+              >
+                {formatAmps(breaker.estimated_load_amps)}A
+                {breaker.amperage ? ` / ${breaker.amperage}A` : ''}
+                {loadStatus.pct !== null ? ` · ${loadStatus.pct}%` : ''}
+              </span>
+            )}
             {breaker.target_panel_id && (
               <button
                 type="button"
@@ -706,6 +728,20 @@ function BreakerCard({
               </button>
             )}
           </div>
+          {loadStatus.level !== 'none' && loadStatus.pct !== null && (
+            <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700/80">
+              <div
+                className={`h-full rounded-full ${
+                  loadStatus.level === 'overload'
+                    ? 'bg-red-500'
+                    : loadStatus.level === 'high'
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                }`}
+                style={{ width: `${Math.min(100, loadStatus.pct)}%` }}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -732,7 +768,7 @@ function BreakerCard({
         )}
         {warnings.length > 0 && (
           <span
-            className="text-amber-500"
+            className={hasOverloadWarning ? 'text-red-500' : 'text-amber-500'}
             title={warnings.map((w) => w.message).join('\n')}
           >
             <AlertTriangle className="h-3.5 w-3.5" />
