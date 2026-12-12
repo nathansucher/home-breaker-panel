@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Minus, PlugZap, Plus, Search, Trash2 } from 'lucide-react';
 import { ApiError } from '../../api/client';
 import { getOutletAccessoryCatalog } from '../../api/floors';
@@ -52,6 +52,7 @@ export function OutletAccessoriesSection({
   onUpdate,
   onDelete,
 }: OutletAccessoriesSectionProps) {
+  const baseId = useId();
   const expectedVoltage = outletVoltageForType(fixtureType) ?? 120;
 
   const [catalog, setCatalog] = useState<CatalogAccessoryItem[]>([]);
@@ -399,6 +400,7 @@ export function OutletAccessoriesSection({
                   <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                   <input
                     type="text"
+                    aria-label="Filter catalog accessories"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onKeyDown={(e) => {
@@ -411,6 +413,7 @@ export function OutletAccessoriesSection({
                   />
                 </div>
                 <select
+                  aria-label="Filter catalog by category"
                   value={selectedCategory}
                   onChange={(e) => setSelectedCategory(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -426,10 +429,11 @@ export function OutletAccessoriesSection({
 
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_76px_64px_auto] items-end">
                 <div>
-                  <label className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+                  <label htmlFor={`${baseId}-catalog-item`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                     Accessory
                   </label>
                   <select
+                    id={`${baseId}-catalog-item`}
                     value={selectedKey}
                     onChange={(e) => handleSelectCatalogKey(e.target.value)}
                     disabled={filteredCatalog.length === 0}
@@ -448,10 +452,11 @@ export function OutletAccessoriesSection({
                 </div>
 
                 <div>
-                  <label className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+                  <label htmlFor={`${baseId}-catalog-amps`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                     Amps
                   </label>
                   <input
+                    id={`${baseId}-catalog-amps`}
                     type="number"
                     step="0.01"
                     min="0.01"
@@ -471,10 +476,11 @@ export function OutletAccessoriesSection({
                 </div>
 
                 <div>
-                  <label className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+                  <label htmlFor={`${baseId}-catalog-qty`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                     Qty
                   </label>
                   <input
+                    id={`${baseId}-catalog-qty`}
                     type="number"
                     min="1"
                     max="99"
@@ -513,10 +519,11 @@ export function OutletAccessoriesSection({
         ) : (
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px_76px_64px_auto] items-end">
             <div>
-              <label className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <label htmlFor={`${baseId}-custom-name`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Item Name
               </label>
               <input
+                id={`${baseId}-custom-name`}
                 type="text"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
@@ -532,10 +539,11 @@ export function OutletAccessoriesSection({
             </div>
 
             <div>
-              <label className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <label htmlFor={`${baseId}-custom-category`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Category
               </label>
               <select
+                id={`${baseId}-custom-category`}
                 value={customCategory}
                 onChange={(e) => setCustomCategory(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -549,10 +557,11 @@ export function OutletAccessoriesSection({
             </div>
 
             <div>
-              <label className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <label htmlFor={`${baseId}-custom-amps`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Amps
               </label>
               <input
+                id={`${baseId}-custom-amps`}
                 type="number"
                 step="0.01"
                 min="0.01"
@@ -571,10 +580,11 @@ export function OutletAccessoriesSection({
             </div>
 
             <div>
-              <label className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <label htmlFor={`${baseId}-custom-qty`} className="mb-0.5 block text-[10px] font-medium text-slate-600 dark:text-slate-400">
                 Qty
               </label>
               <input
+                id={`${baseId}-custom-qty`}
                 type="number"
                 min="1"
                 max="99"
@@ -642,7 +652,7 @@ function AccessoryRowControl({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-[140px] flex-1">
         <div className="truncate font-medium">{item.name}</div>
         <div className="text-[10px] text-slate-500 dark:text-slate-400">
           {OUTLET_ACCESSORY_CATEGORY_LABELS[item.category] ?? item.category}

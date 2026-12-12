@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RotateCcw, X } from 'lucide-react';
 import {
   executeCutover,
@@ -7,6 +7,7 @@ import {
 } from '../../api/upgrades';
 import { ApiError } from '../../api/client';
 import { CutoverPreview, UpgradeDetail } from '../../types/upgrade';
+import { Modal } from '../ui/Modal';
 
 interface CutoverConfirmModalProps {
   upgrade: UpgradeDetail;
@@ -21,6 +22,7 @@ export function CutoverConfirmModal({
   onCompleted,
   onClose,
 }: CutoverConfirmModalProps) {
+  const titleId = useId();
   const [preview, setPreview] = useState<CutoverPreview | null>(null);
   const [loading, setLoading] = useState(mode === 'cutover');
   const [busy, setBusy] = useState(false);
@@ -76,23 +78,28 @@ export function CutoverConfirmModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold">
-            {mode === 'cutover'
-              ? `Execute Panel Cutover: ${upgrade.name}`
-              : `Revert Panel Cutover: ${upgrade.name}`}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal
+      titleId={titleId}
+      onClose={onClose}
+      preventClose={busy}
+      maxWidthClass="max-w-xl"
+    >
+      <div className="mb-4 flex items-center justify-between">
+        <h2 id={titleId} className="text-base font-semibold">
+          {mode === 'cutover'
+            ? `Execute Panel Cutover: ${upgrade.name}`
+            : `Revert Panel Cutover: ${upgrade.name}`}
+        </h2>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
         {mode === 'revert' ? (
           <div className="space-y-4">
@@ -183,8 +190,9 @@ export function CutoverConfirmModal({
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700"
+            className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium disabled:opacity-50 dark:border-slate-700"
           >
             Cancel
           </button>
@@ -205,7 +213,6 @@ export function CutoverConfirmModal({
                 : 'Revert Cutover'}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

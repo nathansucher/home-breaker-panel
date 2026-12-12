@@ -1,5 +1,5 @@
 import {
-  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
   ReactNode,
   useEffect,
   useLayoutEffect,
@@ -184,6 +184,12 @@ function clientToSvgPoint(
     : { x: Math.round(clampedX), y: Math.round(clampedY) };
 }
 
+function isPrimaryPointerDown(e: ReactPointerEvent): boolean {
+  if (!e.isPrimary) return false;
+  if (e.pointerType === 'mouse' && e.button !== 0) return false;
+  return true;
+}
+
 export function FloorCanvas({
   floor,
   toolMode,
@@ -217,6 +223,7 @@ export function FloorCanvas({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<DragState>(null);
   const dragRef = useRef<DragState>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const [polyDraft, setPolyDraft] = useState<Point2D[]>([]);
   const [polyError, setPolyError] = useState<string | null>(null);
   const [cursorPt, setCursorPt] = useState<Point2D | null>(null);
@@ -242,7 +249,8 @@ export function FloorCanvas({
     onMoveFixture,
   };
 
-  function startDrag(next: DragState) {
+  function startDrag(next: DragState, pointerId: number) {
+    activePointerIdRef.current = pointerId;
     dragRef.current = next;
     setDrag(next);
   }
@@ -255,6 +263,7 @@ export function FloorCanvas({
   }, [floor.id, toolMode, readOnly]);
 
   useEffect(() => {
+    activePointerIdRef.current = null;
     dragRef.current = null;
     setDrag(null);
   }, [floor.id, readOnly]);
@@ -410,7 +419,10 @@ export function FloorCanvas({
   useLayoutEffect(() => {
     if (!isDragging) return;
 
-    function handleWindowMouseMove(e: MouseEvent) {
+    function handleWindowPointerMove(e: PointerEvent) {
+      if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+        return;
+      }
       const active = dragRef.current;
       if (!active) return;
 
@@ -473,7 +485,11 @@ export function FloorCanvas({
       }
     }
 
-    function handleWindowMouseUp() {
+    function handleWindowPointerUp(e: PointerEvent) {
+      if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+        return;
+      }
+      activePointerIdRef.current = null;
       const active = dragRef.current;
       if (!active) return;
       dragRef.current = null;
@@ -548,22 +564,34 @@ export function FloorCanvas({
       }
     }
 
-    function handleWindowBlur() {
+    function handleWindowPointerCancel(e: PointerEvent) {
+      if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+        return;
+      }
+      activePointerIdRef.current = null;
       dragRef.current = null;
       setDrag(null);
     }
 
-    window.addEventListener('mousemove', handleWindowMouseMove);
-    window.addEventListener('mouseup', handleWindowMouseUp);
+    function handleWindowBlur() {
+      activePointerIdRef.current = null;
+      dragRef.current = null;
+      setDrag(null);
+    }
+
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerCancel);
     window.addEventListener('blur', handleWindowBlur);
     return () => {
-      window.removeEventListener('mousemove', handleWindowMouseMove);
-      window.removeEventListener('mouseup', handleWindowMouseUp);
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerCancel);
       window.removeEventListener('blur', handleWindowBlur);
     };
   }, [isDragging, floor.canvas_width, floor.canvas_height]);
 
-  function getSvgPoint(e: ReactMouseEvent<SVGSVGElement | SVGElement>, snap = true): Point2D {
+  function getSvgPoint(e: ReactPointerEvent<SVGSVGElement | SVGElement>, snap = true): Point2D {
     return clientToSvgPoint(
       svgRef.current,
       e.clientX,
@@ -590,27 +618,29 @@ export function FloorCanvas({
     setCursorPt(null);
   }
 
-  function startPanDrag(e: ReactMouseEvent<HTMLElement | SVGElement>) {
+  function startPanDrag(e: ReactPointerEvent<HTMLElement | SVGElement>) {
     const vp = viewportRef.current;
     e.preventDefault();
-    startDrag({
-      kind: 'pan',
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      startScrollLeft: vp?.scrollLeft ?? 0,
-      startScrollTop: vp?.scrollTop ?? 0,
-    });
+    startDrag(
+      {
+        kind: 'pan',
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startScrollLeft: vp?.scrollLeft ?? 0,
+        startScrollTop: vp?.scrollTop ?? 0,
+      },
+      e.pointerId
+    );
   }
 
-  function handleCanvasMouseDown(e: ReactMouseEvent<SVGSVGElement>) {
-    if (e.button !== 0) return;
+  function handleCanvasPointerDown(e: ReactPointerEvent<SVGSVGElement>) {
+    if (!isPrimaryPointerDown(e)) return;
 
     if (isPanActive) {
       e.stopPropagation();
       startPanDrag(e);
       return;
     }
-
     const pt = getSvgPoint(e, true);
 
     if (readOnly || toolMode === 'select') {
@@ -625,16 +655,17 @@ export function FloorCanvas({
     }
 
     if (toolMode === 'draw_room') {
-      startDrag({ kind: 'draw_rect', start: pt, curr: pt });
+      startDrag({ kind: 'draw_rect', start: pt, curr: pt }, e.pointerId);
       return;
     }
 
     if (toolMode === 'draw_polygon') {
-      if (e.detail >= 2) return;
+      if (e.pointerType === 'mouse' && e.detail >= 2) return;
       if (polyDraft.length >= 3) {
         const first = polyDraft[0];
         const dist = Math.hypot(pt.x - first.x, pt.y - first.y);
-        if (dist <= 18) {
+        const closeRadius = e.pointerType === 'touch' ? 24 : 18;
+        if (dist <= closeRadius) {
           finishPolygon(polyDraft);
           return;
         }
@@ -650,7 +681,7 @@ export function FloorCanvas({
     }
   }
 
-  function handleCanvasMouseMove(e: ReactMouseEvent<SVGSVGElement>) {
+  function handleCanvasPointerMove(e: ReactPointerEvent<SVGSVGElement>) {
     if (dragRef.current || readOnly || toolMode !== 'draw_polygon' || isPanActive) {
       return;
     }
@@ -772,28 +803,27 @@ export function FloorCanvas({
   return (
     <div
       ref={viewportRef}
-      onMouseEnter={() => {
+      onPointerEnter={() => {
         isPointerOverCanvasRef.current = true;
       }}
-      onMouseLeave={() => {
+      onPointerLeave={() => {
         isPointerOverCanvasRef.current = false;
       }}
-      onMouseDown={(e) => {
-        if (!isPanActive || e.button !== 0) return;
+      onPointerDown={(e) => {
+        if (!isPanActive || !isPrimaryPointerDown(e)) return;
         if (
-          e.target instanceof HTMLElement &&
+          e.target instanceof Element &&
           e.target.closest('button, a, input, select, textarea')
         ) {
           return;
         }
         startPanDrag(e);
       }}
-      className={`relative rounded-2xl border bg-slate-100 shadow-inner dark:bg-slate-900 ${
+      className={`relative w-full max-w-full min-w-0 rounded-2xl border bg-slate-100 shadow-inner dark:bg-slate-900 ${
         fitToContainer ? 'overflow-hidden' : 'overflow-auto max-h-[75vh]'
       } ${containerClassName ?? 'border-slate-300 dark:border-slate-800'}`}
     >
       {banner}
-
       {toolMode === 'draw_polygon' && polyDraft.length > 0 && (
         <div className="sticky top-2 left-2 z-20 mx-2 mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-white/95 px-3 py-1.5 text-xs text-amber-800 shadow-lg dark:bg-slate-950/90 dark:text-amber-300">
           <span>
@@ -871,9 +901,11 @@ export function FloorCanvas({
           }
           className={`block ${
             fitToContainer ? 'w-full' : 'mx-auto'
-          } h-auto rounded-xl border border-slate-300 select-none dark:border-slate-700 ${svgCursorClass}`}
-          onMouseDown={handleCanvasMouseDown}
-          onMouseMove={handleCanvasMouseMove}
+          } h-auto rounded-xl border border-slate-300 select-none dark:border-slate-700 ${
+            !readOnly || isPanActive ? 'touch-none' : ''
+          } ${svgCursorClass}`}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
           onDoubleClick={handleCanvasDoubleClick}
         >
           <defs>
@@ -949,8 +981,10 @@ export function FloorCanvas({
                           ? 'cursor-pointer'
                           : 'cursor-move'
                     }
-                    onMouseDown={(e) => {
-                      if (e.button !== 0 || toolMode !== 'select' || isPanActive) return;
+                    onPointerDown={(e) => {
+                      if (!isPrimaryPointerDown(e) || toolMode !== 'select' || isPanActive) {
+                        return;
+                      }
                       e.stopPropagation();
                       onSelectFixture(null);
                       onSelectRoom(room);
@@ -964,7 +998,7 @@ export function FloorCanvas({
                           origPoints: room.points,
                           currDx: 0,
                           currDy: 0,
-                        });
+                        }, e.pointerId);
                       }
                     }}
                     onDoubleClick={(e) => {
@@ -991,8 +1025,10 @@ export function FloorCanvas({
                           ? 'cursor-pointer'
                           : 'cursor-move'
                     }
-                    onMouseDown={(e) => {
-                      if (e.button !== 0 || toolMode !== 'select' || isPanActive) return;
+                    onPointerDown={(e) => {
+                      if (!isPrimaryPointerDown(e) || toolMode !== 'select' || isPanActive) {
+                        return;
+                      }
                       e.stopPropagation();
                       onSelectFixture(null);
                       onSelectRoom(room);
@@ -1006,7 +1042,7 @@ export function FloorCanvas({
                           origPoints: null,
                           currDx: 0,
                           currDy: 0,
-                        });
+                        }, e.pointerId);
                       }
                     }}
                     onDoubleClick={(e) => {
@@ -1038,18 +1074,10 @@ export function FloorCanvas({
 
                 {/* Resize handle for selected rectangle room */}
                 {isSelected && !readOnly && !activePoints && toolMode === 'select' && !isPanActive && (
-                  <rect
-                    x={drawX + drawW - 7}
-                    y={drawY + drawH - 7}
-                    width={14}
-                    height={14}
-                    rx={2}
-                    fill="var(--hbp-canvas-selection)"
-                    stroke="var(--hbp-canvas-handle-stroke)"
-                    strokeWidth={2}
+                  <g
                     className="cursor-nwse-resize"
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return;
+                    onPointerDown={(e) => {
+                      if (!isPrimaryPointerDown(e)) return;
                       e.stopPropagation();
                       startDrag({
                         kind: 'resize_room',
@@ -1059,9 +1087,26 @@ export function FloorCanvas({
                         origH: room.height,
                         currW: room.width,
                         currH: room.height,
-                      });
+                      }, e.pointerId);
                     }}
-                  />
+                  >
+                    <circle
+                      cx={drawX + drawW}
+                      cy={drawY + drawH}
+                      r={14}
+                      fill="transparent"
+                    />
+                    <rect
+                      x={drawX + drawW - 7}
+                      y={drawY + drawH - 7}
+                      width={14}
+                      height={14}
+                      rx={2}
+                      fill="var(--hbp-canvas-selection)"
+                      stroke="var(--hbp-canvas-handle-stroke)"
+                      strokeWidth={2}
+                    />
+                  </g>
                 )}
 
                 {/* Vertex handles for selected polygon room */}
@@ -1071,26 +1116,30 @@ export function FloorCanvas({
                   toolMode === 'select' &&
                   !isPanActive &&
                   activePoints.map((pt, idx) => (
-                    <circle
+                    <g
                       key={idx}
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={6}
-                      fill="var(--hbp-canvas-selection)"
-                      stroke="var(--hbp-canvas-handle-stroke)"
-                      strokeWidth={2}
                       className="cursor-grab"
-                      onMouseDown={(e) => {
-                        if (e.button !== 0) return;
+                      onPointerDown={(e) => {
+                        if (!isPrimaryPointerDown(e)) return;
                         e.stopPropagation();
                         startDrag({
                           kind: 'drag_vertex',
                           room,
                           vertexIdx: idx,
                           points: activePoints,
-                        });
+                        }, e.pointerId);
                       }}
-                    />
+                    >
+                      <circle cx={pt.x} cy={pt.y} r={14} fill="transparent" />
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={6}
+                        fill="var(--hbp-canvas-selection)"
+                        stroke="var(--hbp-canvas-handle-stroke)"
+                        strokeWidth={2}
+                      />
+                    </g>
                   ))}
               </g>
             );
@@ -1204,8 +1253,10 @@ export function FloorCanvas({
                       ? 'cursor-pointer'
                       : 'cursor-grab'
                 }
-                onMouseDown={(e) => {
-                  if (e.button !== 0 || toolMode !== 'select' || isPanActive) return;
+                onPointerDown={(e) => {
+                  if (!isPrimaryPointerDown(e) || toolMode !== 'select' || isPanActive) {
+                    return;
+                  }
                   e.stopPropagation();
                   onSelectRoom(null);
                   onSelectFixture(fix);
@@ -1215,7 +1266,7 @@ export function FloorCanvas({
                       fixture: fix,
                       x: fix.x,
                       y: fix.y,
-                    });
+                    }, e.pointerId);
                   }
                 }}
                 onDoubleClick={(e) => {

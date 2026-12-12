@@ -473,7 +473,7 @@ export function SplitTraceView({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setAssignMode((v) => !v)}
@@ -517,6 +517,8 @@ export function SplitTraceView({
             <button
               type="button"
               onClick={() => setShowPrint(true)}
+              aria-label="Print Directory"
+              title="Print Directory"
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
             >
               <Printer className="h-3.5 w-3.5" />
@@ -529,7 +531,7 @@ export function SplitTraceView({
       {/* Desktop Split View / Mobile Switcher */}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-start">
         {/* Left: Panel */}
-        <div className={`${mobilePane === 'panel' ? 'block' : 'hidden'} lg:block min-w-0 space-y-3`}>
+        <div className={`${mobilePane === 'panel' ? 'block' : 'hidden'} min-w-0 lg:block space-y-3`}>
           <div className="flex flex-wrap items-center gap-1.5">
             {panels.map((p) => (
               <button
@@ -565,7 +567,7 @@ export function SplitTraceView({
         </div>
 
         {/* Right: Floor Plan */}
-        <div className={`${mobilePane === 'floor' ? 'block' : 'hidden'} lg:block min-w-0 space-y-3`}>
+        <div className={`${mobilePane === 'floor' ? 'block' : 'hidden'} min-w-0 lg:block space-y-3`}>
           <div className="flex flex-wrap items-center gap-1.5">
             {floors.map((f) => {
               const hitCount = f.fixtures.filter(
@@ -678,7 +680,7 @@ export function SplitTraceView({
 
           {selectedFixture && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
-              <div>
+              <div className="min-w-0">
                 <strong>{selectedFixture.name}</strong>
                 {selectedFixture.breaker_id && allBreakersMap.has(selectedFixture.breaker_id) ? (
                   <span className="ml-2 text-slate-500 dark:text-slate-300">
@@ -709,7 +711,7 @@ export function SplitTraceView({
                   )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <label
                   htmlFor="trace-reassign-breaker"
                   className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
@@ -731,7 +733,7 @@ export function SplitTraceView({
                       setSelectedBreakerId(null);
                     }
                   }}
-                  className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="min-w-0 max-w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                 >
                   <option value="">— Unassigned —</option>
                   {panels.map((p) => (

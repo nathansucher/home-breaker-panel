@@ -289,7 +289,7 @@ export function FloorsView({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       {/* Floor Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -393,7 +393,7 @@ export function FloorsView({
                         ? 'Drag canvas to pan (or hold Space + drag in any mode)'
                         : undefined
                     }
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
                       active
                         ? 'bg-amber-500 text-slate-950 font-semibold'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -410,7 +410,7 @@ export function FloorsView({
                 aria-pressed={stickyTool}
                 onClick={() => setStickyTool((v) => !v)}
                 title="Keep Draw Room, L/Poly Room, or Place Pin active after each placement"
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                   stickyTool
                     ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -431,7 +431,7 @@ export function FloorsView({
                     setToolMode('select');
                   }
                 }}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   readOnly
                     ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-300 dark:border-slate-700'
@@ -445,7 +445,7 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setMovePinsWithRoom((v) => !v)}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`min-h-[34px] rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   movePinsWithRoom
                     ? 'border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300'
                     : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-400'
@@ -458,7 +458,8 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setShowGrid((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs ${
+                aria-label="Toggle 20px snap grid"
+                className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${
                   showGrid
                     ? 'border-slate-400 bg-slate-100 dark:border-slate-600 dark:bg-slate-800'
                     : 'border-slate-300 dark:border-slate-700'
@@ -471,7 +472,7 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setColorByCircuit((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   colorByCircuit
                     ? 'border-indigo-500/50 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
                     : 'border-slate-300 dark:border-slate-700'
@@ -485,7 +486,7 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setUnassignedOnly((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   unassignedOnly
                     ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-300 dark:border-slate-700'
@@ -500,7 +501,7 @@ export function FloorsView({
               <button
                 type="button"
                 onClick={() => setGeneratorOnly((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   generatorOnly
                     ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : 'border-slate-300 dark:border-slate-700'
@@ -512,7 +513,7 @@ export function FloorsView({
               </button>
 
               <div
-                className="flex items-center gap-1 rounded-lg border border-slate-300 px-1.5 py-1 dark:border-slate-700"
+                className="flex min-h-[34px] flex-wrap items-center gap-1 rounded-lg border border-slate-300 px-1 dark:border-slate-700"
                 title="Ctrl/Cmd + Scroll on canvas to zoom, Space + Drag or Pan tool to pan"
               >
                 <button
@@ -522,7 +523,7 @@ export function FloorsView({
                       Math.max(MIN_CANVAS_ZOOM, Number((z - 0.15).toFixed(2)))
                     )
                   }
-                  className="p-0.5 hover:text-amber-500"
+                  className="flex min-h-[30px] min-w-[28px] items-center justify-center rounded hover:text-amber-500"
                   aria-label="Zoom out"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
@@ -537,7 +538,7 @@ export function FloorsView({
                       Math.min(MAX_CANVAS_ZOOM, Number((z + 0.15).toFixed(2)))
                     )
                   }
-                  className="p-0.5 hover:text-amber-500"
+                  className="flex min-h-[30px] min-w-[28px] items-center justify-center rounded hover:text-amber-500"
                   aria-label="Zoom in"
                 >
                   <ZoomIn className="h-3.5 w-3.5" />
@@ -545,7 +546,7 @@ export function FloorsView({
                 <button
                   type="button"
                   onClick={() => setZoom(1)}
-                  className="ml-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="ml-0.5 min-h-[30px] rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                   title="Reset zoom to 100%"
                 >
                   100%
@@ -553,7 +554,7 @@ export function FloorsView({
                 <button
                   type="button"
                   onClick={() => setFitNonce((n) => n + 1)}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                   title="Fit entire floor plan inside viewport (Ctrl/Cmd + Scroll to zoom)"
                 >
                   <Maximize2 className="h-3 w-3" />
