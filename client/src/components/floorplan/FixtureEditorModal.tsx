@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { AlertTriangle, Trash2, X } from 'lucide-react';
 import {
   createFixture,
   createOutletAccessory,
@@ -84,6 +84,7 @@ export function FixtureEditorModal({
   const [createdFixtureId, setCreatedFixtureId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const effectiveFixtureId = fixture?.id ?? createdFixtureId;
   const isPersisted = effectiveFixtureId !== null;
@@ -587,11 +588,41 @@ export function FixtureEditorModal({
             </div>
           )}
 
+          {confirmDelete && (
+            <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-600 dark:text-red-300">
+              <div className="mb-1 flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="h-4 w-4" />
+                Confirm Fixture Deletion
+              </div>
+              <p className="mb-2">
+                Delete fixture <strong>{fixture?.name || name || 'this fixture'}</strong>? Any outlet accessories on it will also be removed.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={saving}
+                  className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                >
+                  {saving ? 'Deleting...' : 'Confirm Delete'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={saving}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Keep Fixture
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between pt-2">
-            {isPersisted ? (
+            {isPersisted && !confirmDelete ? (
               <button
                 type="button"
-                onClick={handleDelete}
+                onClick={() => setConfirmDelete(true)}
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10"
               >
