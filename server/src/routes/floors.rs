@@ -8,12 +8,17 @@ use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
-use crate::domain::upload_safety::{cleanup_upload_if_unreferenced, save_validated_image};
+use crate::domain::accessory_catalog::round_amps;
+use crate::domain::upload_safety::{
+    cleanup_upload_if_unreferenced, save_validated_image, MAX_UPLOAD_BYTES,
+};
+use crate::domain::validation::{validate_max_len, MAX_NAME_LEN};
 use crate::error::AppError;
 use crate::models::floor::{
-    FixtureDto, FixtureRow, FloorDetailDto, FloorRow, FloorSummaryDto, RoomDto, RoomRow,
-    UpsertFloorPayload,
+    FixtureDto, FixtureRow, FloorDetailDto, FloorRow, FloorSummaryDto, OutletAccessoryDto,
+    OutletAccessoryRow, RoomDto, RoomRow, UpsertFloorPayload,
 };
+use crate::routes::outlet_accessories::outlet_accessory_row_to_dto;
 use crate::routes::rooms::room_row_to_dto;
 use crate::routes::{extract_multipart_file, OkResponse};
 use crate::AppState;
@@ -208,17 +213,30 @@ pub async fn upload_background(
     Path(id): Path<String>,
     multipart: Multipart,
 ) -> Result<Json<FloorDetailDto>, AppError> {
+    let _guard = state.backup_lock.lock().await;
     let floor = fetch_floor_row(&state.pool, &id).await?;
-    let bytes = extract_multipart_file(multipart, "file").await?;
+    let bytes = extract_multipart_file(multipart, "file", MAX_UPLOAD_BYTES).await?;
     let filename = save_validated_image(&state.config.uploads_dir(), &bytes).await?;
     let now = Utc::now().to_rfc3339();
 
-    sqlx::query("UPDATE floors SET background_image = ?, updated_at = ? WHERE id = ?")
+    let res = sqlx::query("UPDATE floors SET background_image = ?, updated_at = ? WHERE id = ?")
         .bind(&filename)
         .bind(&now)
         .bind(&id)
         .execute(&state.pool)
-        .await?;
+        .await;
+
+    match res {
+        Ok(done) if done.rows_affected() > 0 => {}
+        Ok(_) => {
+            let _ = tokio::fs::remove_file(state.config.uploads_dir().join(&filename)).await;
+            return Err(AppError::NotFound(format!("Floor '{id}' not found")));
+        }
+        Err(err) => {
+            let _ = tokio::fs::remove_file(state.config.uploads_dir().join(&filename)).await;
+            return Err(err.into());
+        }
+    }
 
     if let Some(old_bg) = floor.background_image {
         cleanup_upload_if_unreferenced(&state.pool, &state.config.uploads_dir(), &old_bg).await;
@@ -233,6 +251,7 @@ pub async fn delete_background(
     _session: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<FloorDetailDto>, AppError> {
+    let _guard = state.backup_lock.lock().await;
     let floor = fetch_floor_row(&state.pool, &id).await?;
     let now = Utc::now().to_rfc3339();
 
@@ -254,6 +273,7 @@ fn validate_floor_payload(payload: &UpsertFloorPayload) -> Result<(), AppError> 
     if payload.name.trim().is_empty() {
         return Err(AppError::BadRequest("Floor name is required".to_string()));
     }
+    validate_max_len(payload.name.trim(), MAX_NAME_LEN, "Floor name")?;
     if !(200..=6000).contains(&payload.canvas_width)
         || !(200..=6000).contains(&payload.canvas_height)
     {
@@ -261,7 +281,8 @@ fn validate_floor_payload(payload: &UpsertFloorPayload) -> Result<(), AppError> 
             "Canvas dimensions must be between 200 and 6000".to_string(),
         ));
     }
-    if !(0.0..=1.0).contains(&payload.background_opacity) {
+    if !payload.background_opacity.is_finite() || !(0.0..=1.0).contains(&payload.background_opacity)
+    {
         return Err(AppError::BadRequest(
             "background_opacity must be between 0.0 and 1.0".to_string(),
         ));
@@ -398,6 +419,20 @@ async fn hydrate_fixture_dtos(
             .map(|r| (r.id, r.name))
             .collect();
 
+    let accessory_rows = sqlx::query_as::<_, OutletAccessoryRow>(
+        "SELECT * FROM outlet_accessories ORDER BY created_at ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut accessories_by_fixture: HashMap<String, Vec<OutletAccessoryDto>> = HashMap::new();
+    for row in accessory_rows {
+        accessories_by_fixture
+            .entry(row.fixture_id.clone())
+            .or_default()
+            .push(outlet_accessory_row_to_dto(row));
+    }
+
     let dtos = rows
         .into_iter()
         .map(|f| {
@@ -429,6 +464,13 @@ async fn hydrate_fixture_dtos(
                 .linked_panel_id
                 .as_ref()
                 .and_then(|pid| panel_names.get(pid).cloned());
+            let accessories = accessories_by_fixture.remove(&f.id).unwrap_or_default();
+            let total_load_amps = round_amps(
+                accessories
+                    .iter()
+                    .map(|a| a.amps * (a.quantity as f64))
+                    .sum(),
+            );
 
             FixtureDto {
                 id: f.id,
@@ -453,6 +495,8 @@ async fn hydrate_fixture_dtos(
                 x: f.x,
                 y: f.y,
                 notes: f.notes,
+                accessories,
+                total_load_amps,
                 created_at: f.created_at,
                 updated_at: f.updated_at,
             }

@@ -42,7 +42,6 @@ impl AppError {
 
 impl From<sqlx::Error> for AppError {
     fn from(err: sqlx::Error) -> Self {
-        tracing::error!(error = %err, "Database error");
         Self::Internal(Box::new(err))
     }
 }

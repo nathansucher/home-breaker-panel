@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 
 pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024; // 10 MB
+pub const MAX_FILENAME_LEN: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DetectedImage {
@@ -60,6 +61,7 @@ pub fn detect_image_magic(bytes: &[u8]) -> Result<DetectedImage, AppError> {
 
 pub fn sanitize_filename(name: &str) -> Result<&str, AppError> {
     if name.is_empty()
+        || name.len() > MAX_FILENAME_LEN
         || name.starts_with('.')
         || name.contains("..")
         || name.contains('/')
@@ -78,6 +80,60 @@ pub fn sanitize_filename(name: &str) -> Result<&str, AppError> {
     Ok(name)
 }
 
+pub fn validate_image_filename_extension(
+    name: &str,
+    detected: DetectedImage,
+) -> Result<(), AppError> {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let matches = match detected.extension {
+        "png" => ext == "png",
+        "jpg" => ext == "jpg" || ext == "jpeg",
+        "webp" => ext == "webp",
+        _ => false,
+    };
+
+    if !matches {
+        return Err(AppError::BadRequest(
+            "Filename extension does not match detected image type".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn ensure_not_symlink(path: &Path) -> Result<(), AppError> {
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(meta) if meta.file_type().is_symlink() => Err(AppError::BadRequest(
+            "Refusing to operate on symbolic link".to_string(),
+        )),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(AppError::internal(err)),
+    }
+}
+
+pub async fn write_bytes_safely(dest: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    ensure_not_symlink(dest).await?;
+    let parent = dest
+        .parent()
+        .ok_or_else(|| AppError::BadRequest("Invalid upload destination".to_string()))?;
+    ensure_not_symlink(parent).await?;
+    let tmp_name = format!(".tmp-{}", Uuid::new_v4());
+    let tmp_path = parent.join(tmp_name);
+    tokio::fs::write(&tmp_path, bytes)
+        .await
+        .map_err(AppError::internal)?;
+    if let Err(err) = tokio::fs::rename(&tmp_path, dest).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(AppError::internal(err));
+    }
+    Ok(())
+}
+
 pub async fn save_validated_image(uploads_dir: &Path, bytes: &[u8]) -> Result<String, AppError> {
     let detected = detect_image_magic(bytes)?;
     tokio::fs::create_dir_all(uploads_dir)
@@ -86,9 +142,7 @@ pub async fn save_validated_image(uploads_dir: &Path, bytes: &[u8]) -> Result<St
 
     let filename = format!("{}.{}", Uuid::new_v4(), detected.extension);
     let dest = uploads_dir.join(&filename);
-    tokio::fs::write(&dest, bytes)
-        .await
-        .map_err(AppError::internal)?;
+    write_bytes_safely(&dest, bytes).await?;
 
     Ok(filename)
 }

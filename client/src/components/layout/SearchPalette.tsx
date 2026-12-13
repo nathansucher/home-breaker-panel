@@ -1,12 +1,36 @@
-import { useEffect, useState } from 'react';
+import { KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Cpu, Layers, MapPin, Search, Wrench, X } from 'lucide-react';
-import { SearchResponse, searchAll } from '../../api/searchAndBackup';
+import { useDialogBehavior } from '../ui/Modal';
+import {
+  SearchAccessoryHit,
+  SearchBreakerHit,
+  SearchFixtureHit,
+  SearchPanelHit,
+  SearchResponse,
+  SearchRoomHit,
+  searchAll,
+} from '../../api/searchAndBackup';
 
 interface SearchPaletteProps {
-  onSelectPanel: (panelId: string, breakerId?: string | null) => void;
-  onSelectFloor: (floorId: string, fixtureId?: string | null) => void;
+  onSelectPanel: (
+    panelId: string,
+    breakerId?: string | null,
+    accessoryId?: string | null
+  ) => void;
+  onSelectFloor: (
+    floorId: string,
+    fixtureId?: string | null,
+    roomId?: string | null
+  ) => void;
   onClose: () => void;
 }
+
+type FlatSearchItem =
+  | { kind: 'breaker'; hit: SearchBreakerHit }
+  | { kind: 'fixture'; hit: SearchFixtureHit }
+  | { kind: 'room'; hit: SearchRoomHit }
+  | { kind: 'panel'; hit: SearchPanelHit }
+  | { kind: 'accessory'; hit: SearchAccessoryHit };
 
 export function SearchPalette({
   onSelectPanel,
@@ -16,70 +40,153 @@ export function SearchPalette({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const { dialogRef, handleBackdropPointerDown, handleBackdropClick } =
+    useDialogBehavior({ onClose });
 
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
       setResults(null);
+      setLoading(false);
       return;
     }
+    let cancelled = false;
     const timer = setTimeout(() => {
       setLoading(true);
       searchAll(trimmed)
-        .then(setResults)
-        .catch(() => setResults(null))
-        .finally(() => setLoading(false));
+        .then((res) => {
+          if (!cancelled) setResults(res);
+        })
+        .catch(() => {
+          if (!cancelled) setResults(null);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [query]);
 
-  useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose]);
+  const flatItems = useMemo<FlatSearchItem[]>(() => {
+    if (!results) return [];
+    const items: FlatSearchItem[] = [];
+    for (const hit of results.breakers) items.push({ kind: 'breaker', hit });
+    for (const hit of results.fixtures) items.push({ kind: 'fixture', hit });
+    for (const hit of results.rooms) items.push({ kind: 'room', hit });
+    for (const hit of results.panels) items.push({ kind: 'panel', hit });
+    for (const hit of results.accessories) items.push({ kind: 'accessory', hit });
+    return items;
+  }, [results]);
 
-  const totalHits = results
-    ? results.panels.length +
-      results.breakers.length +
-      results.accessories.length +
-      results.rooms.length +
-      results.fixtures.length
-    : 0;
+  useEffect(() => {
+    itemRefs.current = itemRefs.current.slice(0, flatItems.length);
+    setActiveIndex(flatItems.length > 0 ? 0 : -1);
+  }, [flatItems, query]);
+
+  useEffect(() => {
+    if (activeIndex < 0 || activeIndex >= flatItems.length) return;
+    itemRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, flatItems.length]);
+
+  function activateItem(item: FlatSearchItem) {
+    switch (item.kind) {
+      case 'breaker':
+        onSelectPanel(item.hit.panel_id, item.hit.id, null);
+        break;
+      case 'fixture':
+        onSelectFloor(item.hit.floor_id, item.hit.id, null);
+        break;
+      case 'room':
+        onSelectFloor(item.hit.floor_id, null, item.hit.id);
+        break;
+      case 'panel':
+        onSelectPanel(item.hit.id, null, null);
+        break;
+      case 'accessory':
+        onSelectPanel(item.hit.panel_id, null, item.hit.id);
+        break;
+    }
+    onClose();
+  }
+
+  function handleContainerKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (flatItems.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev < 0 ? 0 : (prev + 1) % flatItems.length));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIndex((prev) =>
+        prev < 0 ? flatItems.length - 1 : (prev - 1 + flatItems.length) % flatItems.length
+      );
+    } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+      if (activeIndex >= 0 && activeIndex < flatItems.length) {
+        e.preventDefault();
+        activateItem(flatItems[activeIndex]);
+      }
+    }
+  }
+
+  const totalHits = flatItems.length;
+  const breakerOffset = 0;
+  const fixtureOffset = results ? results.breakers.length : 0;
+  const roomOffset = fixtureOffset + (results ? results.fixtures.length : 0);
+  const panelOffset = roomOffset + (results ? results.rooms.length : 0);
+  const accessoryOffset = panelOffset + (results ? results.panels.length : 0);
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 pt-16 px-4 backdrop-blur-xs"
-      onClick={onClose}
+      onPointerDown={handleBackdropPointerDown}
+      onClick={handleBackdropClick}
     >
       <div
-        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
-        onClick={(e) => e.stopPropagation()}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search"
+        tabIndex={-1}
+        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl outline-none dark:border-slate-700 dark:bg-slate-900"
+        onKeyDown={handleContainerKeyDown}
       >
         <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-          <Search className="h-4 w-4 text-amber-500" />
+          <Search className="h-4 w-4 text-amber-600 dark:text-amber-400" />
           <input
             autoFocus
             type="text"
+            role="combobox"
+            aria-expanded={totalHits > 0}
+            aria-controls="search-palette-results"
+            aria-activedescendant={activeIndex >= 0 ? `search-hit-${activeIndex}` : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search panels, breakers, outlets, rooms, surge protectors..."
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+            aria-label="Search panels, breakers, fixtures, rooms, and accessories"
+            className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-500 dark:placeholder:text-slate-400"
           />
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Close search"
+            className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="max-h-[65vh] overflow-y-auto p-3 space-y-3">
+        <div
+          id="search-palette-results"
+          role="listbox"
+          className="max-h-[65vh] overflow-y-auto p-3 space-y-3"
+        >
           {!query.trim() && (
-            <p className="py-8 text-center text-xs text-slate-500">
+            <p className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">
               Type a keyword like <span className="font-mono">fridge</span>,{' '}
               <span className="font-mono">GFCI</span>,{' '}
               <span className="font-mono">kitchen</span>, or{' '}
@@ -88,146 +195,206 @@ export function SearchPalette({
           )}
 
           {loading && (
-            <p className="py-6 text-center text-xs text-slate-400">Searching...</p>
+            <p className="py-6 text-center text-xs text-slate-600 dark:text-slate-400">Searching...</p>
           )}
 
           {!loading && results && totalHits === 0 && (
-            <p className="py-8 text-center text-xs text-slate-500">
+            <p className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">
               No matches found for &ldquo;{query}&rdquo;.
             </p>
           )}
 
           {results && results.breakers.length > 0 && (
             <div>
-              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Breakers
               </div>
-              {results.breakers.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectPanel(b.panel_id, b.id);
-                    onClose();
-                  }}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Cpu className="h-3.5 w-3.5 text-amber-500" />
-                    <span className="font-semibold">
-                      {b.label || 'Unnamed Circuit'}
+              {results.breakers.map((b, i) => {
+                const idx = breakerOffset + i;
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={b.id}
+                    id={`search-hit-${idx}`}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
+                    role="option"
+                    aria-selected={isActive}
+                    type="button"
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => activateItem({ kind: 'breaker', hit: b })}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs ${
+                      isActive
+                        ? 'bg-amber-500/15 ring-1 ring-amber-500/50'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Cpu className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                      <span className="font-semibold">
+                        {b.label || 'Unnamed Circuit'}
+                      </span>
+                      <span className="text-slate-600 dark:text-slate-400">
+                        {b.panel_name} · #{b.slots_summary}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                      {b.amperage ? `${b.amperage}A` : ''}
                     </span>
-                    <span className="text-slate-500">
-                      {b.panel_name} · #{b.slots_summary}
-                    </span>
-                  </div>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {b.amperage ? `${b.amperage}A` : ''}
-                  </span>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           )}
 
           {results && results.fixtures.length > 0 && (
             <div>
-              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Fixtures &amp; Pins
               </div>
-              {results.fixtures.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectFloor(f.floor_id, f.id);
-                    onClose();
-                  }}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <MapPin className="h-3.5 w-3.5 text-sky-400" />
-                    <span className="font-semibold">{f.name}</span>
-                    <span className="text-slate-500">
-                      {f.floor_name}
-                      {f.room_name ? ` · ${f.room_name}` : ''}
-                    </span>
-                  </div>
-                  {f.breaker_slots_summary && (
-                    <span className="text-[11px] text-amber-500 font-medium">
-                      #{f.breaker_slots_summary} {f.breaker_label || ''}
-                    </span>
-                  )}
-                </button>
-              ))}
+              {results.fixtures.map((f, i) => {
+                const idx = fixtureOffset + i;
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={f.id}
+                    id={`search-hit-${idx}`}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
+                    role="option"
+                    aria-selected={isActive}
+                    type="button"
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => activateItem({ kind: 'fixture', hit: f })}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs ${
+                      isActive
+                        ? 'bg-amber-500/15 ring-1 ring-amber-500/50'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <MapPin className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                      <span className="font-semibold">{f.name}</span>
+                      <span className="text-slate-600 dark:text-slate-400">
+                        {f.floor_name}
+                        {f.room_name ? ` · ${f.room_name}` : ''}
+                      </span>
+                    </div>
+                    {f.breaker_slots_summary && (
+                      <span className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                        #{f.breaker_slots_summary} {f.breaker_label || ''}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
 
           {results && results.rooms.length > 0 && (
             <div>
-              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Rooms
               </div>
-              {results.rooms.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectFloor(r.floor_id, null);
-                    onClose();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <Layers className="h-3.5 w-3.5 text-emerald-400" />
-                  <span className="font-semibold">{r.name}</span>
-                  <span className="text-slate-500">{r.floor_name}</span>
-                </button>
-              ))}
+              {results.rooms.map((r, i) => {
+                const idx = roomOffset + i;
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={r.id}
+                    id={`search-hit-${idx}`}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
+                    role="option"
+                    aria-selected={isActive}
+                    type="button"
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => activateItem({ kind: 'room', hit: r })}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs ${
+                      isActive
+                        ? 'bg-amber-500/15 ring-1 ring-amber-500/50'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Layers className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span className="font-semibold">{r.name}</span>
+                    <span className="text-slate-600 dark:text-slate-400">{r.floor_name}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
           {results && results.panels.length > 0 && (
             <div>
-              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Panels
               </div>
-              {results.panels.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectPanel(p.id, null);
-                    onClose();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <Cpu className="h-3.5 w-3.5 text-indigo-400" />
-                  <span className="font-semibold">{p.name}</span>
-                  <span className="text-slate-500">{p.location}</span>
-                </button>
-              ))}
+              {results.panels.map((p, i) => {
+                const idx = panelOffset + i;
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={p.id}
+                    id={`search-hit-${idx}`}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
+                    role="option"
+                    aria-selected={isActive}
+                    type="button"
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => activateItem({ kind: 'panel', hit: p })}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs ${
+                      isActive
+                        ? 'bg-amber-500/15 ring-1 ring-amber-500/50'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Cpu className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <span className="font-semibold">{p.name}</span>
+                    <span className="text-slate-600 dark:text-slate-400">{p.location}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
           {results && results.accessories.length > 0 && (
             <div>
-              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Panel Accessories
               </div>
-              {results.accessories.map((a) => (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectPanel(a.panel_id, null);
-                    onClose();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <Wrench className="h-3.5 w-3.5 text-amber-400" />
-                  <span className="font-semibold">{a.name}</span>
-                  <span className="text-slate-500">{a.panel_name}</span>
-                </button>
-              ))}
+              {results.accessories.map((a, i) => {
+                const idx = accessoryOffset + i;
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={a.id}
+                    id={`search-hit-${idx}`}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
+                    role="option"
+                    aria-selected={isActive}
+                    type="button"
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => activateItem({ kind: 'accessory', hit: a })}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs ${
+                      isActive
+                        ? 'bg-amber-500/15 ring-1 ring-amber-500/50'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Wrench className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    <span className="font-semibold">{a.name}</span>
+                    <span className="text-slate-600 dark:text-slate-400">{a.panel_name}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

@@ -1,6 +1,7 @@
 import { apiFetch } from './client';
 import {
   Breaker,
+  BreakerLoadsResponse,
   PanelAccessory,
   PanelDetail,
   PanelStatus,
@@ -71,6 +72,12 @@ export function deleteBreaker(id: string): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>(`/api/breakers/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
+}
+
+export function getBreakerLoads(breakerId: string): Promise<BreakerLoadsResponse> {
+  return apiFetch<BreakerLoadsResponse>(
+    `/api/breakers/${encodeURIComponent(breakerId)}/loads`
+  );
 }
 
 export function createAccessory(

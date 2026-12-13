@@ -12,14 +12,40 @@ Self-hosted residential circuit breaker & house floor plan tracker running in a 
 
 ## Quick Start (Docker Compose)
 
-1. Review `docker-compose.yml` (optionally set `APP_USERNAME` and `APP_PASSWORD` for initial headless setup, or configure your login on first visit in the browser).
-2. Start the container (pulls the prebuilt GHCR image, or add `--build` to build locally):
+Create a `docker-compose.yml` file (no repo clone required):
 
-   ```bash
-   docker compose up -d
-   ```
+```yaml
+services:
+  home-breaker-panel:
+    image: ghcr.io/nathansucher/home-breaker-panel:latest
+    container_name: home-breaker-panel
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      PORT: "8080"
+      DATA_DIR: "/data"
+      COOKIE_SECURE: "auto"
+      TRUST_PROXY: "false"
+      # Optional: seed initial credentials on first startup only (minimum 8-char password; remove after first boot)
+      # APP_USERNAME: "admin"
+      # APP_PASSWORD: "change-me-please"
+      # APP_PASSWORD_FILE: "/run/secrets/app_password"
+```
 
-3. Open `http://localhost:8080`.
+Pull the latest image and start it immediately:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Then open `http://localhost:8080` (configure your login on first visit, or set `APP_USERNAME` and `APP_PASSWORD` above).
+
+- **Persistence & Backups**: All data (`breaker-panel.db` and `uploads/`) is stored in `./data`. You can also export/import full ZIP backups from **Backup & Restore** in the top bar.
+- **Updating**: Run `docker compose pull && docker compose up -d`.
+- **Building from source**: If you cloned the repository, run `docker compose up -d --build`.
 
 ## Environment Variables
 
@@ -29,9 +55,11 @@ Self-hosted residential circuit breaker & house floor plan tracker running in a 
 | `PORT` | `8080` | HTTP port inside the container. |
 | `DATA_DIR` | `./data` (`/data` in Docker) | Directory storing `breaker-panel.db` and `uploads/`. |
 | `STATIC_DIR` | `../client/dist` (`/app/static` in Docker) | Path to built frontend static assets. |
-| `COOKIE_SECURE` | `auto` | `auto` (checks `X-Forwarded-Proto: https`), `true`, or `false`. |
+| `COOKIE_SECURE` | `auto` | `auto` (checks `X-Forwarded-Proto: https` when `TRUST_PROXY=true`), `true`, or `false`. |
+| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` / `X-Real-IP` / `X-Forwarded-Host` / `X-Forwarded-Proto` from a reverse proxy. |
 | `APP_USERNAME` | *(unset)* | Optional initial username (seeded only when DB has no user). |
-| `APP_PASSWORD` | *(unset)* | Optional initial password (min 8 chars, seeded only when DB has no user). |
+| `APP_PASSWORD` | *(unset)* | Optional initial password (min 8 chars, seeded only when DB has no user; must be paired with `APP_USERNAME`). |
+| `APP_PASSWORD_FILE` | *(unset)* | Path to a file/Docker secret containing the initial password (preferred over `APP_PASSWORD`). |
 
 ## CLI Subcommands
 
@@ -39,9 +67,9 @@ Self-hosted residential circuit breaker & house floor plan tracker running in a 
   ```bash
   home-breaker-panel --healthcheck
   ```
-- Reset or create the local user password directly against SQLite:
+- Reset or create the local user password directly against SQLite (reads password from stdin):
   ```bash
-  home-breaker-panel reset-password <username> <new_password>
+  printf '%s\n' '<new_password>' | docker compose exec -T home-breaker-panel home-breaker-panel reset-password <username> --password-stdin
   ```
 
 ## Local Development

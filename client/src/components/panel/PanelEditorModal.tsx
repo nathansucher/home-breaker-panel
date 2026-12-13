@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { ChangeEvent, FormEvent, useId, useState } from 'react';
 import { Trash2, Upload, X } from 'lucide-react';
 import {
   createPanel,
@@ -18,10 +18,12 @@ import {
   PhaseLayout,
   UpsertPanelInput,
 } from '../../types/panel';
+import { Modal } from '../ui/Modal';
 
 interface PanelEditorModalProps {
   panel: PanelDetail | null;
   onSaved: (panel: PanelDetail) => void;
+  onPhotoChanged?: (panel: PanelDetail) => void;
   onDeleted: (panelId: string) => void;
   onClose: () => void;
 }
@@ -29,10 +31,13 @@ interface PanelEditorModalProps {
 export function PanelEditorModal({
   panel,
   onSaved,
+  onPhotoChanged,
   onDeleted,
   onClose,
 }: PanelEditorModalProps) {
   const isEdit = panel !== null;
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
 
   const [name, setName] = useState(panel?.name ?? 'Main Panel');
   const [location, setLocation] = useState(panel?.location ?? '');
@@ -53,13 +58,18 @@ export function PanelEditorModal({
     String(panel?.split_upper_slots ?? 8)
   );
   const [mainAmperage, setMainAmperage] = useState(
-    panel?.main_amperage ? String(panel.main_amperage) : '200'
+    isEdit
+      ? panel.main_amperage !== null
+        ? String(panel.main_amperage)
+        : ''
+      : '200'
   );
   const [voltage, setVoltage] = useState(panel?.voltage ?? '120/240V');
   const [manufacturer, setManufacturer] = useState(panel?.manufacturer ?? '');
   const [modelNumber, setModelNumber] = useState(panel?.model_number ?? '');
   const [notes, setNotes] = useState(panel?.notes ?? '');
   const [sortOrder, setSortOrder] = useState(String(panel?.sort_order ?? 0));
+  const [photoPath, setPhotoPath] = useState<string | null>(panel?.photo_path ?? null);
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -120,16 +130,42 @@ export function PanelEditorModal({
     setError(null);
 
     const parsedSlots = Number.parseInt(totalSlots, 10);
-    if (!Number.isFinite(parsedSlots) || parsedSlots < 1) {
-      setError('Total slots must be a positive number.');
+    if (!Number.isFinite(parsedSlots) || parsedSlots < 1 || parsedSlots > 120) {
+      setError('Total slots must be between 1 and 120.');
+      return;
+    }
+
+    if (columnLayout !== 'single' && parsedSlots % 2 !== 0) {
+      setError('2-column panels must have an even total slots count.');
       return;
     }
 
     const parsedUpper =
       busType === 'split_bus' ? Number.parseInt(splitUpperSlots, 10) : null;
+    if (
+      busType === 'split_bus' &&
+      (parsedUpper === null ||
+        !Number.isFinite(parsedUpper) ||
+        parsedUpper <= 0 ||
+        parsedUpper >= parsedSlots ||
+        parsedUpper % 2 !== 0)
+    ) {
+      setError(
+        'Upper bus slots must be a positive even number strictly less than total slots.'
+      );
+      return;
+    }
+
     const parsedAmps = mainAmperage.trim()
       ? Number.parseInt(mainAmperage, 10)
       : null;
+    if (
+      parsedAmps !== null &&
+      (!Number.isFinite(parsedAmps) || parsedAmps < 1 || parsedAmps > 2000)
+    ) {
+      setError('Main amperage must be between 1 and 2000.');
+      return;
+    }
 
     const payload: UpsertPanelInput = {
       name: name.trim(),
@@ -176,13 +212,16 @@ export function PanelEditorModal({
     }
   }
 
-  async function handlePhotoUpload(file: File | undefined) {
+  async function handlePhotoUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
     if (!panel || !file) return;
     setUploadingPhoto(true);
     setError(null);
     try {
       const updated = await uploadPanelPhoto(panel.id, file);
-      onSaved(updated);
+      setPhotoPath(updated.photo_path);
+      onPhotoChanged?.(updated);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to upload photo.');
     } finally {
@@ -196,7 +235,8 @@ export function PanelEditorModal({
     setError(null);
     try {
       const updated = await deletePanelPhoto(panel.id);
-      onSaved(updated);
+      setPhotoPath(updated.photo_path);
+      onPhotoChanged?.(updated);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to remove photo.');
     } finally {
@@ -204,24 +244,31 @@ export function PanelEditorModal({
     }
   }
 
+  const isBusy = saving || uploadingPhoto;
   const totalLinkedFixtures =
     panel?.breakers.reduce((sum, b) => sum + b.linked_fixture_count, 0) ?? 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">
-            {isEdit ? `Edit Panel: ${panel.name}` : 'Add Electrical Panel'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal
+      titleId={titleId}
+      onClose={onClose}
+      preventClose={isBusy}
+      maxWidthClass="max-w-2xl"
+    >
+      <div className="mb-4 flex items-center justify-between">
+        <h2 id={titleId} className="text-lg font-semibold">
+          {isEdit ? `Edit Panel: ${panel.name}` : 'Add Electrical Panel'}
+        </h2>
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
         {!isEdit && (
           <div className="mb-5">
@@ -251,8 +298,11 @@ export function PanelEditorModal({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium">Panel Name</label>
+              <label htmlFor={`${baseId}-name`} className="mb-1 block text-xs font-medium">
+                Panel Name
+              </label>
               <input
+                id={`${baseId}-name`}
                 type="text"
                 required
                 value={name}
@@ -261,8 +311,11 @@ export function PanelEditorModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Physical Location</label>
+              <label htmlFor={`${baseId}-location`} className="mb-1 block text-xs font-medium">
+                Physical Location
+              </label>
               <input
+                id={`${baseId}-location`}
                 type="text"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
@@ -274,8 +327,11 @@ export function PanelEditorModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium">Panel Role</label>
+              <label htmlFor={`${baseId}-role`} className="mb-1 block text-xs font-medium">
+                Panel Role
+              </label>
               <select
+                id={`${baseId}-role`}
                 value={panelRole}
                 onChange={(e) => setPanelRole(e.target.value as PanelRole)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -287,8 +343,11 @@ export function PanelEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Bus Architecture</label>
+              <label htmlFor={`${baseId}-bus`} className="mb-1 block text-xs font-medium">
+                Bus Architecture
+              </label>
               <select
+                id={`${baseId}-bus`}
                 value={busType}
                 onChange={(e) => handleBusTypeChange(e.target.value as BusType)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -300,8 +359,11 @@ export function PanelEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Breaker Style</label>
+              <label htmlFor={`${baseId}-style`} className="mb-1 block text-xs font-medium">
+                Breaker Style
+              </label>
               <select
+                id={`${baseId}-style`}
                 value={breakerStyle}
                 onChange={(e) => handleBreakerStyleChange(e.target.value as BreakerStyle)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -314,8 +376,11 @@ export function PanelEditorModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium">Column Numbering</label>
+              <label htmlFor={`${baseId}-col-layout`} className="mb-1 block text-xs font-medium">
+                Column Numbering
+              </label>
               <select
+                id={`${baseId}-col-layout`}
                 value={columnLayout}
                 onChange={(e) => handleColumnLayoutChange(e.target.value as ColumnLayout)}
                 disabled={busType === 'split_bus'}
@@ -328,8 +393,11 @@ export function PanelEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">L1 / L2 Phase Layout</label>
+              <label htmlFor={`${baseId}-phase-layout`} className="mb-1 block text-xs font-medium">
+                L1 / L2 Phase Layout
+              </label>
               <select
+                id={`${baseId}-phase-layout`}
                 value={phaseLayout}
                 onChange={(e) => setPhaseLayout(e.target.value as PhaseLayout)}
                 disabled={columnLayout === 'single'}
@@ -347,11 +415,15 @@ export function PanelEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Total Slots</label>
+              <label htmlFor={`${baseId}-total-slots`} className="mb-1 block text-xs font-medium">
+                Total Slots
+              </label>
               <input
+                id={`${baseId}-total-slots`}
                 type="number"
-                min={1}
+                min={columnLayout === 'single' ? 1 : 2}
                 max={120}
+                step={columnLayout === 'single' ? 1 : 2}
                 required
                 value={totalSlots}
                 onChange={(e) => setTotalSlots(e.target.value)}
@@ -363,10 +435,14 @@ export function PanelEditorModal({
           <div className="grid gap-3 sm:grid-cols-3">
             {busType === 'split_bus' && (
               <div>
-                <label className="mb-1 block text-xs font-medium">Upper Bus Slots</label>
+                <label htmlFor={`${baseId}-upper-slots`} className="mb-1 block text-xs font-medium">
+                  Upper Bus Slots
+                </label>
                 <input
+                  id={`${baseId}-upper-slots`}
                   type="number"
                   min={2}
+                  max={Math.max(2, (Number.parseInt(totalSlots, 10) || 20) - 2)}
                   step={2}
                   required
                   value={splitUpperSlots}
@@ -376,20 +452,26 @@ export function PanelEditorModal({
               </div>
             )}
             <div>
-              <label className="mb-1 block text-xs font-medium">Service / Main Amps</label>
+              <label htmlFor={`${baseId}-main-amps`} className="mb-1 block text-xs font-medium">
+                Service / Main Amps
+              </label>
               <input
+                id={`${baseId}-main-amps`}
                 type="number"
-                min={10}
-                max={600}
+                min={1}
+                max={2000}
                 value={mainAmperage}
                 onChange={(e) => setMainAmperage(e.target.value)}
-                placeholder="e.g. 200"
+                placeholder="e.g. 200 (blank for MLO)"
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Voltage</label>
+              <label htmlFor={`${baseId}-voltage`} className="mb-1 block text-xs font-medium">
+                Voltage
+              </label>
               <input
+                id={`${baseId}-voltage`}
                 type="text"
                 value={voltage}
                 onChange={(e) => setVoltage(e.target.value)}
@@ -400,8 +482,11 @@ export function PanelEditorModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium">Manufacturer</label>
+              <label htmlFor={`${baseId}-manufacturer`} className="mb-1 block text-xs font-medium">
+                Manufacturer
+              </label>
               <input
+                id={`${baseId}-manufacturer`}
                 type="text"
                 value={manufacturer}
                 onChange={(e) => setManufacturer(e.target.value)}
@@ -410,8 +495,11 @@ export function PanelEditorModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Model Number</label>
+              <label htmlFor={`${baseId}-model`} className="mb-1 block text-xs font-medium">
+                Model Number
+              </label>
               <input
+                id={`${baseId}-model`}
                 type="text"
                 value={modelNumber}
                 onChange={(e) => setModelNumber(e.target.value)}
@@ -419,8 +507,11 @@ export function PanelEditorModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Display Order</label>
+              <label htmlFor={`${baseId}-sort-order`} className="mb-1 block text-xs font-medium">
+                Display Order
+              </label>
               <input
+                id={`${baseId}-sort-order`}
                 type="number"
                 value={sortOrder}
                 onChange={(e) => setSortOrder(e.target.value)}
@@ -440,8 +531,11 @@ export function PanelEditorModal({
           </label>
 
           <div>
-            <label className="mb-1 block text-xs font-medium">Notes</label>
+            <label htmlFor={`${baseId}-notes`} className="mb-1 block text-xs font-medium">
+              Notes
+            </label>
             <textarea
+              id={`${baseId}-notes`}
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -459,32 +553,38 @@ export function PanelEditorModal({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
+                  <label
+                    className={`inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-900 ${
+                      isBusy
+                        ? 'pointer-events-none opacity-60'
+                        : 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
                     <Upload className="h-3.5 w-3.5" />
                     {uploadingPhoto ? 'Uploading...' : 'Upload Photo'}
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
                       className="hidden"
-                      disabled={uploadingPhoto}
-                      onChange={(e) => handlePhotoUpload(e.target.files?.[0])}
+                      disabled={isBusy}
+                      onChange={handlePhotoUpload}
                     />
                   </label>
-                  {panel.photo_path && (
+                  {photoPath && (
                     <button
                       type="button"
                       onClick={handlePhotoDelete}
-                      disabled={uploadingPhoto}
-                      className="rounded-lg border border-red-500/30 px-2.5 py-1.5 text-xs text-red-500 hover:bg-red-500/10"
+                      disabled={isBusy}
+                      className="rounded-lg border border-red-500/30 px-2.5 py-1.5 text-xs text-red-500 hover:bg-red-500/10 disabled:opacity-60"
                     >
                       Remove
                     </button>
                   )}
                 </div>
               </div>
-              {panel.photo_path && (
+              {photoPath && (
                 <img
-                  src={`/api/uploads/${encodeURIComponent(panel.photo_path)}`}
+                  src={`/api/uploads/${encodeURIComponent(photoPath)}`}
                   alt={`${panel.name} reference`}
                   className="mt-2.5 max-h-40 rounded-lg border border-slate-300 object-contain dark:border-slate-700"
                 />
@@ -513,17 +613,17 @@ export function PanelEditorModal({
                 <button
                   type="button"
                   onClick={handleDelete}
-                  disabled={saving}
-                  className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500"
+                  disabled={isBusy}
+                  className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500 disabled:opacity-60"
                 >
                   Delete Permanently
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="rounded-lg border border-slate-400 px-3 py-1.5 font-medium"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  Cancel
+                  Keep Panel
                 </button>
               </div>
             </div>
@@ -533,8 +633,9 @@ export function PanelEditorModal({
             {isEdit && !confirmDelete ? (
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete Panel
@@ -546,14 +647,15 @@ export function PanelEditorModal({
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={onClose}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={saving}
+                disabled={isBusy}
                 className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
               >
                 {saving ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Panel'}
@@ -561,7 +663,6 @@ export function PanelEditorModal({
             </div>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

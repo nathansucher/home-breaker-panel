@@ -1,17 +1,25 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
+use crate::domain::accessory_catalog::round_amps;
 use crate::domain::slot_validation::{validate_breaker_placement, BreakerPlacementInput};
+use crate::domain::validation::{validate_hex_color, validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
-use crate::models::panel::{BreakerDto, BreakerRow, UpsertBreakerPayload};
-use crate::routes::panels::{fetch_panel_breakers, fetch_panel_row};
+use crate::models::floor::{OutletAccessoryDto, OutletAccessoryRow};
+use crate::models::panel::{
+    BreakerDto, BreakerFixtureLoadDto, BreakerLoadsDto, BreakerRow, UpsertBreakerPayload,
+};
+use crate::routes::outlet_accessories::outlet_accessory_row_to_dto;
+use crate::routes::panels::{
+    fetch_panel_breakers, fetch_panel_breakers_conn, fetch_panel_row, fetch_panel_row_conn,
+};
 use crate::routes::{normalize_opt, OkResponse};
 use crate::AppState;
 
@@ -26,20 +34,50 @@ struct TargetEdgeRow {
     target_panel_id: String,
 }
 
+#[derive(Debug, FromRow)]
+struct BreakerFixtureRow {
+    fixture_id: String,
+    fixture_name: String,
+    fixture_type: String,
+    room_name: Option<String>,
+    floor_name: String,
+}
+
+#[derive(Debug, FromRow)]
+struct CountRow {
+    count: i64,
+}
+
+fn validate_breaker_payload_fields(payload: &UpsertBreakerPayload) -> Result<String, AppError> {
+    validate_max_len(payload.label.trim(), MAX_NAME_LEN, "Breaker label")?;
+    validate_max_len(payload.category.trim(), MAX_NAME_LEN, "Category")?;
+    validate_max_len(&payload.notes, MAX_NOTES_LEN, "Notes")?;
+    if let Some(ref wg) = payload.wire_gauge {
+        validate_max_len(wg.trim(), 64, "Wire gauge")?;
+    }
+    if let Some(ref ht) = payload.handle_tie_group {
+        validate_max_len(ht.trim(), 64, "Handle-tie group")?;
+    }
+    validate_hex_color(&payload.color)
+}
+
 pub async fn create(
     State(state): State<AppState>,
     _session: AuthSession,
     Path(panel_id): Path<String>,
     Json(payload): Json<UpsertBreakerPayload>,
 ) -> Result<(StatusCode, Json<BreakerDto>), AppError> {
-    let panel = fetch_panel_row(&state.pool, &panel_id).await?;
+    let valid_color = validate_breaker_payload_fields(&payload)?;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+
+    let panel = fetch_panel_row_conn(&mut tx, &panel_id).await?;
     if panel.status == "archived" {
         return Err(AppError::BadRequest(
             "Archived panels are read-only".to_string(),
         ));
     }
 
-    let existing_breakers = fetch_panel_breakers(&state.pool, &panel).await?;
+    let existing_breakers = fetch_panel_breakers_conn(&mut tx, &panel).await?;
     let existing_inputs: Vec<BreakerPlacementInput> = existing_breakers
         .iter()
         .map(BreakerDto::to_placement_input)
@@ -47,7 +85,7 @@ pub async fn create(
 
     let target_panel_id = normalize_opt(payload.target_panel_id.as_deref());
     if let Some(ref tid) = target_panel_id {
-        validate_subpanel_link(&state.pool, &panel.id, &panel.status, tid).await?;
+        validate_subpanel_link(&mut tx, &panel.id, &panel.status, tid).await?;
     }
 
     let candidate = payload_to_input(None, &payload);
@@ -60,7 +98,6 @@ pub async fn create(
 
     let breaker_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
-    let mut tx = state.pool.begin().await?;
 
     sqlx::query(
         r#"
@@ -89,7 +126,7 @@ pub async fn create(
     .bind(&target_panel_id)
     .bind(payload.label.trim())
     .bind(payload.category.trim())
-    .bind(payload.color.trim())
+    .bind(&valid_color)
     .bind(if payload.is_on { 1i64 } else { 0i64 })
     .bind(&payload.notes)
     .bind(&now)
@@ -138,20 +175,38 @@ pub async fn update(
     Path(id): Path<String>,
     Json(payload): Json<UpsertBreakerPayload>,
 ) -> Result<Json<BreakerDto>, AppError> {
+    let valid_color = validate_breaker_payload_fields(&payload)?;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+
     let breaker = sqlx::query_as::<_, BreakerRow>("SELECT * FROM breakers WHERE id = ?")
         .bind(&id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Breaker '{id}' not found")))?;
 
-    let panel = fetch_panel_row(&state.pool, &breaker.panel_id).await?;
+    let panel = fetch_panel_row_conn(&mut tx, &breaker.panel_id).await?;
     if panel.status == "archived" {
         return Err(AppError::BadRequest(
             "Archived panels are read-only".to_string(),
         ));
     }
 
-    let existing_breakers = fetch_panel_breakers(&state.pool, &panel).await?;
+    if payload.device_role == "blank" {
+        let linked = sqlx::query_as::<_, CountRow>(
+            "SELECT COUNT(*) AS count FROM fixtures WHERE breaker_id = ?",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if linked.count > 0 {
+            return Err(AppError::BadRequest(
+                "Unlink floor-plan fixtures before changing this breaker to a blank filler plate"
+                    .to_string(),
+            ));
+        }
+    }
+
+    let existing_breakers = fetch_panel_breakers_conn(&mut tx, &panel).await?;
     let existing_inputs: Vec<BreakerPlacementInput> = existing_breakers
         .iter()
         .map(BreakerDto::to_placement_input)
@@ -159,7 +214,7 @@ pub async fn update(
 
     let target_panel_id = normalize_opt(payload.target_panel_id.as_deref());
     if let Some(ref tid) = target_panel_id {
-        validate_subpanel_link(&state.pool, &panel.id, &panel.status, tid).await?;
+        validate_subpanel_link(&mut tx, &panel.id, &panel.status, tid).await?;
     }
 
     let candidate = payload_to_input(Some(id.clone()), &payload);
@@ -171,7 +226,6 @@ pub async fn update(
     )?;
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = state.pool.begin().await?;
 
     sqlx::query(
         r#"
@@ -197,7 +251,7 @@ pub async fn update(
     .bind(&target_panel_id)
     .bind(payload.label.trim())
     .bind(payload.category.trim())
-    .bind(payload.color.trim())
+    .bind(&valid_color)
     .bind(if payload.is_on { 1i64 } else { 0i64 })
     .bind(&payload.notes)
     .bind(&now)
@@ -271,6 +325,95 @@ pub async fn delete(
     Ok(Json(OkResponse { ok: true }))
 }
 
+pub async fn get_loads(
+    State(state): State<AppState>,
+    _session: AuthSession,
+    Path(id): Path<String>,
+) -> Result<Json<BreakerLoadsDto>, AppError> {
+    let mut tx = state.pool.begin_with("BEGIN DEFERRED").await?;
+
+    let exists = sqlx::query_as::<_, BreakerRow>("SELECT * FROM breakers WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("Breaker '{id}' not found")));
+    }
+
+    let fixture_rows = sqlx::query_as::<_, BreakerFixtureRow>(
+        r#"
+        SELECT fx.id AS fixture_id, fx.name AS fixture_name, fx.fixture_type,
+               r.name AS room_name, fl.name AS floor_name
+        FROM fixtures fx
+        JOIN floors fl ON fl.id = fx.floor_id
+        LEFT JOIN rooms r ON r.id = fx.room_id
+        WHERE fx.breaker_id = ?
+        ORDER BY fl.level_order ASC, r.name ASC, fx.name ASC
+        "#,
+    )
+    .bind(&id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let accessory_rows = sqlx::query_as::<_, OutletAccessoryRow>(
+        r#"
+        SELECT oa.*
+        FROM outlet_accessories oa
+        JOIN fixtures fx ON fx.id = oa.fixture_id
+        WHERE fx.breaker_id = ?
+        ORDER BY oa.created_at ASC
+        "#,
+    )
+    .bind(&id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    let mut accessories_by_fixture: HashMap<String, Vec<OutletAccessoryDto>> = HashMap::new();
+    let mut outlet_accessory_count: i64 = 0;
+    for row in accessory_rows {
+        outlet_accessory_count += 1;
+        accessories_by_fixture
+            .entry(row.fixture_id.clone())
+            .or_default()
+            .push(outlet_accessory_row_to_dto(row));
+    }
+
+    let mut total_breaker_amps = 0.0;
+    let fixtures: Vec<BreakerFixtureLoadDto> = fixture_rows
+        .into_iter()
+        .map(|fx| {
+            let accessories = accessories_by_fixture
+                .remove(&fx.fixture_id)
+                .unwrap_or_default();
+            let total_load_amps = round_amps(
+                accessories
+                    .iter()
+                    .map(|a| a.amps * (a.quantity as f64))
+                    .sum(),
+            );
+            total_breaker_amps += total_load_amps;
+            BreakerFixtureLoadDto {
+                fixture_id: fx.fixture_id,
+                fixture_name: fx.fixture_name,
+                fixture_type: fx.fixture_type,
+                room_name: fx.room_name,
+                floor_name: fx.floor_name,
+                total_load_amps,
+                accessories,
+            }
+        })
+        .collect();
+
+    Ok(Json(BreakerLoadsDto {
+        breaker_id: id,
+        estimated_load_amps: round_amps(total_breaker_amps),
+        outlet_accessory_count,
+        fixtures,
+    }))
+}
+
 fn payload_to_input(id: Option<String>, payload: &UpsertBreakerPayload) -> BreakerPlacementInput {
     BreakerPlacementInput {
         id,
@@ -286,11 +429,14 @@ fn payload_to_input(id: Option<String>, payload: &UpsertBreakerPayload) -> Break
         device_role: payload.device_role.clone(),
         label: payload.label.clone(),
         slots: payload.slots.clone(),
+        estimated_load_amps: 0.0,
+        has_120v_outlet_fixtures: false,
+        has_240v_outlet_fixtures: false,
     }
 }
 
 async fn validate_subpanel_link(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     source_panel_id: &str,
     source_status: &str,
     target_panel_id: &str,
@@ -305,7 +451,7 @@ async fn validate_subpanel_link(
         "SELECT id, status FROM panels WHERE id = ?",
     )
     .bind(target_panel_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(|| AppError::BadRequest(format!("Target panel '{target_panel_id}' not found")))?;
 
@@ -337,7 +483,7 @@ async fn validate_subpanel_link(
             "SELECT target_panel_id FROM breakers WHERE panel_id = ? AND target_panel_id IS NOT NULL",
         )
         .bind(&curr)
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await?;
         for r in next_rows {
             stack.push(r.target_panel_id);

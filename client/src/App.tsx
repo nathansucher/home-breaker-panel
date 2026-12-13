@@ -48,9 +48,9 @@ export function App() {
   if (!status.initialized) {
     return (
       <SetupScreen
-        onSuccess={(username) =>
-          setStatus({ initialized: true, authenticated: true, username })
-        }
+        onSuccess={() => {
+          void refreshStatus();
+        }}
       />
     );
   }
@@ -58,9 +58,9 @@ export function App() {
   if (!status.authenticated || !status.username) {
     return (
       <LoginScreen
-        onSuccess={(username) =>
-          setStatus({ initialized: true, authenticated: true, username })
-        }
+        onSuccess={() => {
+          void refreshStatus();
+        }}
       />
     );
   }
@@ -68,8 +68,9 @@ export function App() {
   return (
     <AppShell
       username={status.username}
+      version={status.version}
       onLoggedOut={() =>
-        setStatus({ initialized: true, authenticated: false, username: null })
+        setStatus({ initialized: true, authenticated: false, username: null, version: null })
       }
     />
   );

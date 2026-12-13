@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use axum::http::HeaderMap;
 
+const MAX_BUCKETS: usize = 4096;
+
 pub struct RateLimiter {
     max_attempts: usize,
     window: Duration,
@@ -24,8 +26,8 @@ impl RateLimiter {
         let now = Instant::now();
         let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
 
-        // Opportunistically prune empty/expired buckets if map grows.
-        if buckets.len() > 1024 {
+        // Opportunistically prune empty/expired buckets and bound total map size.
+        if buckets.len() >= MAX_BUCKETS {
             buckets.retain(|_, q| {
                 while let Some(&front) = q.front() {
                     if now.duration_since(front) >= self.window {
@@ -36,6 +38,16 @@ impl RateLimiter {
                 }
                 !q.is_empty()
             });
+
+            if buckets.len() >= MAX_BUCKETS
+                && !buckets.contains_key(key)
+                && let Some(oldest_key) = buckets
+                    .iter()
+                    .min_by_key(|(_, q)| q.back().copied().unwrap_or(now))
+                    .map(|(k, _)| k.clone())
+            {
+                buckets.remove(&oldest_key);
+            }
         }
 
         let queue = buckets.entry(key.to_string()).or_default();
@@ -71,18 +83,18 @@ pub fn extract_client_ip(
     trust_proxy: bool,
 ) -> String {
     if trust_proxy {
-        if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-            && let Some(first) = xff.split(',').next().map(str::trim)
-            && !first.is_empty()
-        {
-            return first.to_string();
-        }
-
         if let Some(real_ip) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
             let trimmed = real_ip.trim();
             if !trimmed.is_empty() {
                 return trimmed.to_string();
             }
+        }
+
+        // Use the rightmost entry appended by the trusted reverse proxy, not client-supplied leftmost entries.
+        if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+            && let Some(rightmost) = xff.rsplit(',').map(str::trim).find(|s| !s.is_empty())
+        {
+            return rightmost.to_string();
         }
     }
 

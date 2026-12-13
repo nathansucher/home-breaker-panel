@@ -177,6 +177,8 @@ pub struct PreCutoverSnapshot {
     pub source_panel_prev_status: String,
     pub target_panel_id: String,
     pub target_panel_prev_status: String,
+    #[serde(default)]
+    pub upgrade_prev_status: Option<String>,
     pub fixture_breakers: Vec<FixtureBreakerSnapshot>,
     pub panel_location_pins: Vec<PanelPinSnapshot>,
     pub upstream_feeder_breakers: Vec<UpstreamFeederSnapshot>,

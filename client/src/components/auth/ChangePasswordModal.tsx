@@ -1,13 +1,17 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useId, useState } from 'react';
 import { KeyRound, X } from 'lucide-react';
 import { changePassword } from '../../api/auth';
 import { ApiError } from '../../api/client';
+import { Modal } from '../ui/Modal';
 
 interface ChangePasswordModalProps {
   onClose: () => void;
 }
 
 export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
+  const descriptionId = `${baseId}-desc`;
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -50,26 +54,35 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-xs">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <KeyRound className="h-5 w-5 text-amber-500" />
-            <h2 className="text-base font-semibold">Change Password</h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
+    <Modal
+      titleId={titleId}
+      descriptionId={descriptionId}
+      onClose={onClose}
+      preventClose={submitting}
+      maxWidthClass="max-w-md"
+      backdropClassName="items-center bg-black/70 p-4"
+    >
+      <div className="mb-4 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <KeyRound className="h-5 w-5 text-amber-500" />
+          <h2 id={titleId} className="text-base font-semibold">
+            Change Password
+          </h2>
         </div>
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={onClose}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          aria-label="Close"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <p className="mb-4 text-xs text-slate-500 dark:text-slate-400">
-          Updating your password keeps this browser signed in and invalidates all other active sessions.
-        </p>
+      <p id={descriptionId} className="mb-4 text-xs text-slate-500 dark:text-slate-400">
+        Updating your password keeps this browser signed in and invalidates all other active sessions.
+      </p>
 
         {success ? (
           <div className="space-y-4">
@@ -87,10 +100,14 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label
+                htmlFor={`${baseId}-current`}
+                className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
                 Current Password
               </label>
               <input
+                id={`${baseId}-current`}
                 type="password"
                 required
                 autoComplete="current-password"
@@ -101,10 +118,14 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label
+                htmlFor={`${baseId}-new`}
+                className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
                 New Password (min 8 characters)
               </label>
               <input
+                id={`${baseId}-new`}
                 type="password"
                 required
                 minLength={8}
@@ -116,10 +137,14 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label
+                htmlFor={`${baseId}-confirm`}
+                className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
                 Confirm New Password
               </label>
               <input
+                id={`${baseId}-confirm`}
                 type="password"
                 required
                 minLength={8}
@@ -139,8 +164,9 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
+                disabled={submitting}
                 onClick={onClose}
-                className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
@@ -154,7 +180,6 @@ export function ChangePasswordModal({ onClose }: ChangePasswordModalProps) {
             </div>
           </form>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }

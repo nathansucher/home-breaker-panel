@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-13
+
+### Added
+
+- Outlet accessories catalog with per-circuit load calculation and overload warnings.
+- Trace view fixture reassignment to move a fixture to a different breaker.
+- SVG favicon and tooltips for the By Circuit and Gen floor plan buttons.
+
+### Changed
+
+- Floor plan canvas controls, SVG label layout, and split trace usability.
+- Panel, search, and upgrade planner workflow ergonomics.
+- Destructive actions, including fixture deletion, now ask for confirmation.
+- Breakers now require a circuit label.
+- Opening an empty half-slot defaults the breaker geometry to tandem.
+- Clearer split-bus lower-bus main error message and modal hint.
+- Multi-arch release images are built natively on amd64 and arm64 runners.
+
+### Fixed
+
+- Light mode SVG canvas, contrast, and theme persistence.
+- Mobile (390px) panel and table overflow, plus modal accessibility (Escape to close, focus handling, accessible labels).
+- Floor canvas interactions, polygon validation, and floor and fixture modal behavior.
+- Cross-tab jump state and trace hover behavior.
+- Print views: isolated sheets, deduplicated multi-pole rows, and cutover accessories included.
+- Upgrade planner: mapping row sync, autosave before print, locked accessories, and ready status preserved on revert.
+- Panel and breaker editor validation for slot counts, split-bus bounds, geometry snapping, and custom amperage.
+- `index.html` is now revalidated so browsers load the new app bundle after an upgrade.
+
+### Security
+
+- Hardened authentication and sessions (password length limit, session rotation and caps, proxy header trust behind `TRUST_PROXY`).
+- Hardened backup import and export, upload handling, and input validation.
+- Added HTTP security headers, request timeouts, and per-route body limits.
+- Hardened the reset-password CLI, Docker image, and CI workflows.
+
 ## [1.0.0] - 2026-12-10
 
 Initial stable release of **Home Breaker Panel** — a self-hosted residential circuit breaker and house floor plan tracker running in a single lightweight Docker container with SQLite persistence.

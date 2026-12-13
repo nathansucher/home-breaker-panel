@@ -1,10 +1,16 @@
-import { FormEvent, useState } from 'react';
-import { AlertTriangle, Trash2, X } from 'lucide-react';
-import { createBreaker, deleteBreaker, updateBreaker } from '../../api/panels';
+import { FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, PlugZap, Trash2, X } from 'lucide-react';
+import {
+  createBreaker,
+  deleteBreaker,
+  getBreakerLoads,
+  updateBreaker,
+} from '../../api/panels';
 import { ApiError } from '../../api/client';
 import {
   BREAKER_CATEGORIES,
   Breaker,
+  BreakerLoadsResponse,
   BusSection,
   CircuitVoltage,
   ConductorMaterial,
@@ -18,12 +24,16 @@ import {
   SlotClaim,
   UpsertBreakerInput,
   WIRE_GAUGE_PRESETS,
+  getCircuitLoadStatus,
 } from '../../types/panel';
+import { formatAmps } from '../../types/floor';
 import {
   BreakerGeometryMode,
   defaultSlotsForMode,
   detectBreakerGeometryMode,
+  formatSlotSummary,
 } from '../../utils/panelGeometry';
+import { Modal } from '../ui/Modal';
 
 interface BreakerEditorModalProps {
   panel: PanelDetail;
@@ -35,6 +45,33 @@ interface BreakerEditorModalProps {
   onSaved: () => void;
   onDeleted: () => void;
   onClose: () => void;
+}
+
+function recommendedWireGauge(amps: number | null, role: DeviceRole): string {
+  if (
+    role === 'blank' ||
+    role === 'spare' ||
+    role === 'surge_protector' ||
+    !amps ||
+    amps <= 0
+  ) {
+    return '';
+  }
+  if (amps <= 15) return '14 AWG';
+  if (amps <= 20) return '12 AWG';
+  if (amps <= 30) return '10 AWG';
+  if (amps <= 40) return '8 AWG';
+  if (amps <= 60) return '6 AWG';
+  if (amps <= 80) return '4 AWG';
+  if (amps <= 100) return '2 AWG';
+  if (amps <= 125) return '1/0 AWG';
+  if (amps <= 150) return '2/0 AWG';
+  if (amps <= 200) return '4/0 AWG';
+  return '';
+}
+
+function isExactPresetAmp(val: string): boolean {
+  return RESIDENTIAL_AMP_PRESETS.some((p) => String(p) === val);
 }
 
 export function BreakerEditorModal({
@@ -49,26 +86,37 @@ export function BreakerEditorModal({
   onClose,
 }: BreakerEditorModalProps) {
   const isEdit = breaker !== null;
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
+  const isSplitColumns = panel.phase_layout === 'split_columns';
 
-  const [geometryMode, setGeometryMode] = useState<BreakerGeometryMode>(() =>
-    breaker
-      ? detectBreakerGeometryMode(breaker, panel)
-      : panel.phase_layout === 'split_columns' && initialBusSection === 'upper'
-        ? '2p_horizontal'
-        : '1p_full'
-  );
-
-  const [slots, setSlots] = useState<SlotClaim[]>(() =>
-    breaker
-      ? breaker.slots
-      : defaultSlotsForMode(
-          panel,
-          panel.phase_layout === 'split_columns' && initialBusSection === 'upper'
-            ? '2p_horizontal'
-            : '1p_full',
-          initialSlot,
-          initialHalf
+  const initialMode: BreakerGeometryMode = breaker
+    ? detectBreakerGeometryMode(breaker, panel)
+    : initialHalf === 'B' ||
+        panel.breakers.some((b) =>
+          b.slots.some(
+            (s) => s.slot_number === initialSlot && s.half_slot !== initialHalf
+          )
         )
+      ? 'tandem'
+      : isSplitColumns && initialBusSection === 'upper'
+        ? '2p_horizontal'
+        : '1p_full';
+
+  const initialSlots: SlotClaim[] = breaker
+    ? breaker.slots
+    : defaultSlotsForMode(
+        panel,
+        initialMode,
+        initialSlot,
+        initialMode === 'quad_2p' ? 'B' : initialHalf
+      );
+
+  const [geometryMode, setGeometryMode] = useState<BreakerGeometryMode>(initialMode);
+
+  const [slots, setSlots] = useState<SlotClaim[]>(initialSlots);
+  const [slotInput, setSlotInput] = useState<string>(() =>
+    String(initialSlots[0]?.slot_number ?? initialSlot)
   );
 
   const [busSection, setBusSection] = useState<BusSection>(
@@ -77,7 +125,17 @@ export function BreakerEditorModal({
   );
   const [label, setLabel] = useState(breaker?.label ?? '');
   const [amperage, setAmperage] = useState<string>(
-    breaker?.amperage ? String(breaker.amperage) : '20'
+    isEdit
+      ? breaker.amperage !== null
+        ? String(breaker.amperage)
+        : ''
+      : '20'
+  );
+  const [isCustomAmp, setIsCustomAmp] = useState<boolean>(
+    () =>
+      isEdit &&
+      breaker.amperage !== null &&
+      !RESIDENTIAL_AMP_PRESETS.includes(breaker.amperage as never)
   );
   const [deviceRole, setDeviceRole] = useState<DeviceRole>(
     breaker?.device_role ?? 'branch'
@@ -92,9 +150,16 @@ export function BreakerEditorModal({
     breaker?.handle_tie_group ?? ''
   );
   const [circuitVoltage, setCircuitVoltage] = useState<string>(
-    breaker?.circuit_voltage ?? '120V'
+    isEdit
+      ? breaker.circuit_voltage ?? ''
+      : initialMode === '2p_horizontal'
+        ? '240V'
+        : '120V'
   );
-  const [wireGauge, setWireGauge] = useState<string>(breaker?.wire_gauge ?? '12 AWG');
+  const [wireGauge, setWireGauge] = useState<string>(
+    isEdit ? breaker.wire_gauge ?? '' : recommendedWireGauge(20, 'branch')
+  );
+  const [wireGaugeTouched, setWireGaugeTouched] = useState<boolean>(isEdit);
   const [conductorMaterial, setConductorMaterial] = useState<ConductorMaterial>(
     breaker?.conductor_material ?? 'copper'
   );
@@ -112,13 +177,86 @@ export function BreakerEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [loads, setLoads] = useState<BreakerLoadsResponse | null>(null);
+  const [loadsLoading, setLoadsLoading] = useState(false);
+  const [loadsError, setLoadsError] = useState<string | null>(null);
+  const customAmpInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!breaker || breaker.device_role === 'blank') {
+      setLoads(null);
+      setLoadsError(null);
+      return;
+    }
+    let active = true;
+    setLoadsLoading(true);
+    setLoadsError(null);
+    getBreakerLoads(breaker.id)
+      .then((res) => {
+        if (active) {
+          setLoads(res);
+          setLoadsError(null);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setLoads(null);
+          setLoadsError(
+            err instanceof ApiError ? err.message : 'Failed to load circuit accessories.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoadsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [breaker]);
 
   const anchorSlot = slots[0]?.slot_number ?? initialSlot;
   const anchorHalf = slots[0]?.half_slot ?? initialHalf;
 
+  const occupiedBySlotHalf = useMemo(() => {
+    const map = new Map<string, Breaker>();
+    for (const b of panel.breakers) {
+      if (breaker && b.id === breaker.id) continue;
+      for (const s of b.slots) {
+        map.set(`${s.slot_number}:${s.half_slot}`, b);
+      }
+    }
+    return map;
+  }, [panel.breakers, breaker]);
+
+  const selectedSlotKeys = useMemo(
+    () => new Set(slots.map((s) => `${s.slot_number}:${s.half_slot}`)),
+    [slots]
+  );
+
+  const slotConflicts = useMemo(() => {
+    const list: { slotLabel: string; ownerLabel: string }[] = [];
+    for (const claim of slots) {
+      const owner = occupiedBySlotHalf.get(`${claim.slot_number}:${claim.half_slot}`);
+      if (owner) {
+        list.push({
+          slotLabel: `${claim.slot_number}${claim.half_slot}`,
+          ownerLabel: owner.label.trim() || 'existing breaker',
+        });
+      }
+    }
+    return list;
+  }, [slots, occupiedBySlotHalf]);
+
   function handleModeChange(nextMode: BreakerGeometryMode) {
     setGeometryMode(nextMode);
-    setSlots(defaultSlotsForMode(panel, nextMode, anchorSlot, anchorHalf));
+    const nextHalf = nextMode === 'quad_2p' ? 'B' : anchorHalf;
+    const nextSlots = defaultSlotsForMode(panel, nextMode, anchorSlot, nextHalf);
+    setSlots(nextSlots);
+    const resultingAnchor = nextSlots[0]?.slot_number ?? anchorSlot;
+    setSlotInput(String(resultingAnchor));
+    if (panel.bus_type === 'split_bus' && panel.split_upper_slots) {
+      setBusSection(resultingAnchor <= panel.split_upper_slots ? 'upper' : 'lower');
+    }
     if (nextMode === '2p_vertical' || nextMode === '2p_horizontal' || nextMode === 'quad_2p') {
       if (circuitVoltage === '120V') setCircuitVoltage('240V');
     } else if (nextMode === '1p_full' || nextMode === 'tandem') {
@@ -128,11 +266,42 @@ export function BreakerEditorModal({
     }
   }
 
-  function handleAnchorChange(nextSlot: number, nextHalf: 'A' | 'B' = anchorHalf) {
+  function applyAnchorSlot(
+    nextSlot: number,
+    nextHalf: 'A' | 'B' = anchorHalf,
+    syncInputText = true
+  ) {
     const safeSlot = Math.max(1, Math.min(panel.total_slots, nextSlot));
-    setSlots(defaultSlotsForMode(panel, geometryMode, safeSlot, nextHalf));
+    const nextSlots = defaultSlotsForMode(panel, geometryMode, safeSlot, nextHalf);
+    setSlots(nextSlots);
+    const resultingAnchor = nextSlots[0]?.slot_number ?? safeSlot;
+    if (syncInputText) {
+      setSlotInput(String(resultingAnchor));
+    }
     if (panel.bus_type === 'split_bus' && panel.split_upper_slots) {
-      setBusSection(safeSlot <= panel.split_upper_slots ? 'upper' : 'lower');
+      setBusSection(resultingAnchor <= panel.split_upper_slots ? 'upper' : 'lower');
+    }
+  }
+
+  function handleAmperageChange(nextAmpStr: string) {
+    setAmperage(nextAmpStr);
+    if (!wireGaugeTouched && deviceRole !== 'blank') {
+      const parsed = Number.parseInt(nextAmpStr, 10);
+      setWireGauge(recommendedWireGauge(Number.isFinite(parsed) ? parsed : null, deviceRole));
+    }
+  }
+
+  function handleDeviceRoleChange(nextRole: DeviceRole) {
+    setDeviceRole(nextRole);
+    if (nextRole === 'blank') {
+      setAmperage('');
+      setIsCustomAmp(false);
+      setWireGauge('');
+      setCircuitVoltage('');
+      setIsGeneratorBacked(false);
+    } else if (!wireGaugeTouched) {
+      const parsed = Number.parseInt(amperage, 10);
+      setWireGauge(recommendedWireGauge(Number.isFinite(parsed) ? parsed : null, nextRole));
     }
   }
 
@@ -151,6 +320,27 @@ export function BreakerEditorModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!label.trim()) {
+      setError('Circuit label is required.');
+      return;
+    }
+
+    const parsedSlot = Number.parseInt(slotInput, 10);
+    const clampedSlot = Number.isFinite(parsedSlot)
+      ? Math.max(1, Math.min(panel.total_slots, parsedSlot))
+      : anchorSlot;
+    const effectiveSlots =
+      clampedSlot !== anchorSlot
+        ? defaultSlotsForMode(panel, geometryMode, clampedSlot, anchorHalf)
+        : slots;
+    const effectiveBusSection: BusSection =
+      panel.bus_type === 'split_bus'
+        ? clampedSlot !== anchorSlot && panel.split_upper_slots
+          ? (effectiveSlots[0]?.slot_number ?? clampedSlot) <= panel.split_upper_slots
+            ? 'upper'
+            : 'lower'
+          : busSection
+        : 'main';
 
     const parsedAmps =
       deviceRole === 'blank' || !amperage.trim()
@@ -158,15 +348,19 @@ export function BreakerEditorModal({
         : Number.parseInt(amperage, 10);
 
     const payload: UpsertBreakerInput = {
-      bus_section: panel.bus_type === 'split_bus' ? busSection : 'main',
+      bus_section: effectiveBusSection,
       handle_tie_group: handleTieGroup.trim() ? handleTieGroup.trim() : null,
       poles: derivedPoles(),
       amperage: parsedAmps,
-      circuit_voltage: circuitVoltage ? (circuitVoltage as CircuitVoltage) : null,
-      wire_gauge: wireGauge.trim() ? wireGauge.trim() : null,
+      circuit_voltage:
+        deviceRole === 'blank' || !circuitVoltage
+          ? null
+          : (circuitVoltage as CircuitVoltage),
+      wire_gauge:
+        deviceRole === 'blank' || !wireGauge.trim() ? null : wireGauge.trim(),
       conductor_material: conductorMaterial,
       is_grounded: isGrounded,
-      is_generator_backed: isGeneratorBacked,
+      is_generator_backed: deviceRole === 'blank' ? false : isGeneratorBacked,
       protection_type: protectionType,
       device_role: deviceRole,
       target_panel_id:
@@ -176,7 +370,7 @@ export function BreakerEditorModal({
       color,
       is_on: isOn,
       notes,
-      slots,
+      slots: effectiveSlots,
     };
 
     setSaving(true);
@@ -207,75 +401,126 @@ export function BreakerEditorModal({
     }
   }
 
-  const otherPanels = allPanels.filter((p) => p.id !== panel.id && p.status === 'active');
+  const otherPanels = allPanels.filter(
+    (p) =>
+      p.id !== panel.id &&
+      (p.status === 'active' || p.id === breaker?.target_panel_id)
+  );
+  const preservedMissingTarget =
+    Boolean(breaker?.target_panel_id) &&
+    !otherPanels.some((p) => p.id === breaker?.target_panel_id);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">
-            {isEdit
-              ? `Edit Circuit: ${breaker.label || `Slot #${anchorSlot}`}`
-              : `Add Circuit at Slot #${anchorSlot}`}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal
+      titleId={titleId}
+      onClose={onClose}
+      preventClose={saving}
+      maxWidthClass="max-w-2xl"
+    >
+      <div className="mb-4 flex items-center justify-between">
+        <h2 id={titleId} className="text-lg font-semibold">
+          {isEdit
+            ? `Edit Circuit: ${breaker.label || `Slot #${anchorSlot}`}`
+            : `Add Circuit at Slot #${anchorSlot}`}
+        </h2>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Slot & Geometry */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium">Breaker Geometry</label>
-                <select
-                  value={geometryMode}
-                  onChange={(e) => handleModeChange(e.target.value as BreakerGeometryMode)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-                >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Slot & Geometry */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor={`${baseId}-geometry`} className="mb-1 block text-xs font-medium">
+                Breaker Geometry
+              </label>
+              <select
+                id={`${baseId}-geometry`}
+                value={geometryMode}
+                onChange={(e) => handleModeChange(e.target.value as BreakerGeometryMode)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              >
                   <option value="1p_full">1-Pole (Full Slot)</option>
-                  {panel.phase_layout === 'split_columns' ? (
-                    <option value="2p_horizontal">2-Pole Horizontal (L+R)</option>
+                  {isSplitColumns ? (
+                    <>
+                      <option value="2p_horizontal">2-Pole Horizontal (L+R)</option>
+                      {(geometryMode === '2p_vertical' ||
+                        (isEdit && initialMode === '2p_vertical')) && (
+                        <option value="2p_vertical">2-Pole Vertical (Legacy / Non-240V)</option>
+                      )}
+                      {(geometryMode === '3p_vertical' ||
+                        (isEdit && initialMode === '3p_vertical')) && (
+                        <option value="3p_vertical">3-Pole Vertical</option>
+                      )}
+                    </>
                   ) : (
-                    <option value="2p_vertical">2-Pole Vertical (240V)</option>
+                    <>
+                      <option value="2p_vertical">2-Pole Vertical (240V)</option>
+                      <option value="3p_vertical">3-Pole Vertical</option>
+                    </>
                   )}
-                  {panel.phase_layout === 'split_columns' && (
-                    <option value="2p_vertical">2-Pole Vertical</option>
-                  )}
-                  <option value="3p_vertical">3-Pole Vertical</option>
                   <option value="tandem">Tandem / Twin (Half-Slot)</option>
-                  {panel.phase_layout !== 'split_columns' && (
+                  {(!isSplitColumns ||
+                    geometryMode === 'quad_2p' ||
+                    (isEdit && initialMode === 'quad_2p')) && (
                     <option value="quad_2p">Quad Inner 2-Pole (1B+3A)</option>
                   )}
                 </select>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Primary Slot #</label>
+                <label htmlFor={`${baseId}-slot`} className="mb-1 block text-xs font-medium">
+                  Primary Slot #
+                </label>
                 <input
+                  id={`${baseId}-slot`}
                   type="number"
                   min={1}
                   max={panel.total_slots}
-                  value={anchorSlot}
-                  onChange={(e) =>
-                    handleAnchorChange(Number.parseInt(e.target.value, 10) || 1)
-                  }
+                  value={slotInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSlotInput(val);
+                    if (val.trim() === '') return;
+                    const parsed = Number.parseInt(val, 10);
+                    if (
+                      Number.isFinite(parsed) &&
+                      parsed >= 1 &&
+                      parsed <= panel.total_slots
+                    ) {
+                      applyAnchorSlot(parsed, anchorHalf, false);
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = Number.parseInt(slotInput, 10);
+                    applyAnchorSlot(
+                      Number.isFinite(parsed) ? parsed : anchorSlot,
+                      anchorHalf,
+                      true
+                    );
+                  }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                 />
               </div>
 
               {geometryMode === 'tandem' ? (
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Tandem Half</label>
+                  <label htmlFor={`${baseId}-tandem-half`} className="mb-1 block text-xs font-medium">
+                    Tandem Half
+                  </label>
                   <select
+                    id={`${baseId}-tandem-half`}
                     value={anchorHalf}
                     onChange={(e) =>
-                      handleAnchorChange(anchorSlot, e.target.value as 'A' | 'B')
+                      applyAnchorSlot(anchorSlot, e.target.value as 'A' | 'B')
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                   >
@@ -285,18 +530,22 @@ export function BreakerEditorModal({
                 </div>
               ) : geometryMode === 'quad_2p' ? (
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Quad Pattern</label>
+                  <label htmlFor={`${baseId}-quad-pattern`} className="mb-1 block text-xs font-medium">
+                    Quad Pattern
+                  </label>
                   <select
+                    id={`${baseId}-quad-pattern`}
                     value={slots[0]?.half_slot ?? 'B'}
                     onChange={(e) => {
-                      const step = panel.column_layout === 'odd_even' ? 2 : 1;
-                      const s2 = Math.min(anchorSlot + step, panel.total_slots);
                       const firstHalf = e.target.value as 'A' | 'B';
-                      const secondHalf = firstHalf === 'B' ? 'A' : 'B';
-                      setSlots([
-                        { slot_number: anchorSlot, half_slot: firstHalf },
-                        { slot_number: s2, half_slot: secondHalf },
-                      ]);
+                      const nextSlots = defaultSlotsForMode(
+                        panel,
+                        'quad_2p',
+                        anchorSlot,
+                        firstHalf
+                      );
+                      setSlots(nextSlots);
+                      setSlotInput(String(nextSlots[0]?.slot_number ?? anchorSlot));
                     }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                   >
@@ -306,7 +555,7 @@ export function BreakerEditorModal({
                 </div>
               ) : (
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Claimed Slots</label>
+                  <span className="mb-1 block text-xs font-medium">Claimed Slots</span>
                   <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-mono text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
                     {Array.from(new Set(slots.map((s) => s.slot_number))).join(' & ')}
                   </div>
@@ -337,14 +586,141 @@ export function BreakerEditorModal({
                 </label>
               </div>
             )}
+            {panel.bus_type === 'split_bus' &&
+              deviceRole === 'lower_bus_main' &&
+              busSection !== 'upper' && (
+                <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  <strong>Lower-Bus Main</strong> must be in the{' '}
+                  <strong>Upper Bus (1–{panel.split_upper_slots})</strong> because it feeds power
+                  from the upper bus down to the lower bus. If this breaker is physically in slots{' '}
+                  {Array.from(new Set(slots.map((s) => s.slot_number))).join('–')}, close this modal,
+                  open <strong>Panel Settings</strong>, and increase{' '}
+                  <strong>Upper Bus Slots</strong> first.
+                </p>
+              )}
+
+            {/* Compact Slot Occupancy Picker & Conflict Status */}
+            <div className="mt-3 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
+                  <span className="font-medium text-slate-600 dark:text-slate-300">
+                    Slot Occupancy
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-xs border border-emerald-500/60 bg-emerald-500/20" />
+                    Free
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-xs border border-amber-500/60 bg-amber-500/25" />
+                    Half
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-xs bg-slate-400/50 dark:bg-slate-600" />
+                    Occupied
+                  </span>
+                </div>
+                {slotConflicts.length > 0 ? (
+                  <span className="inline-flex items-center gap-1 font-semibold text-red-600 dark:text-red-400">
+                    <AlertTriangle className="h-3 w-3" />
+                    Conflict on #{formatSlotSummary(slots)}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Slots #{formatSlotSummary(slots)} available
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
+                {Array.from({ length: panel.total_slots }, (_, idx) => idx + 1).map((slotNum) => {
+                  const occA = occupiedBySlotHalf.get(`${slotNum}:A`);
+                  const occB = occupiedBySlotHalf.get(`${slotNum}:B`);
+                  const isFull = Boolean(occA && occB);
+                  const isHalf = Boolean((occA && !occB) || (!occA && occB));
+                  const openHalf: 'A' | 'B' = occA ? 'B' : 'A';
+                  const isChosen =
+                    selectedSlotKeys.has(`${slotNum}:A`) || selectedSlotKeys.has(`${slotNum}:B`);
+                  const hasConflictHere =
+                    (selectedSlotKeys.has(`${slotNum}:A`) && Boolean(occA)) ||
+                    (selectedSlotKeys.has(`${slotNum}:B`) && Boolean(occB));
+
+                  const occTitle = isFull
+                    ? `Slot ${slotNum}: Occupied (${occA === occB ? occA!.label || 'Existing' : `${occA!.label || 'A'} / ${occB!.label || 'B'}`})`
+                    : isHalf
+                      ? `Slot ${slotNum}${openHalf} free (${(occA ?? occB)!.label || 'Half occupied'})`
+                      : `Slot ${slotNum}: Free`;
+
+                  return (
+                    <button
+                      key={slotNum}
+                      type="button"
+                      disabled={isFull}
+                      aria-label={occTitle}
+                      aria-pressed={isChosen}
+                      title={occTitle}
+                      onClick={() => {
+                        if (isHalf && !isEdit && geometryMode === '1p_full') {
+                          setGeometryMode('tandem');
+                          const nextSlots = defaultSlotsForMode(panel, 'tandem', slotNum, openHalf);
+                          setSlots(nextSlots);
+                          setSlotInput(String(slotNum));
+                          if (panel.bus_type === 'split_bus' && panel.split_upper_slots) {
+                            setBusSection(slotNum <= panel.split_upper_slots ? 'upper' : 'lower');
+                          }
+                          return;
+                        }
+                        const targetHalf = isHalf
+                          ? openHalf
+                          : geometryMode === 'quad_2p'
+                            ? slots[0]?.half_slot ?? 'B'
+                            : geometryMode === 'tandem'
+                              ? anchorHalf
+                              : 'A';
+                        applyAnchorSlot(slotNum, targetHalf, true);
+                      }}
+                      className={`rounded-md border px-1 py-1 text-[10px] font-mono leading-none transition ${
+                        hasConflictHere
+                          ? 'border-red-500 bg-red-500/20 text-red-700 ring-1 ring-red-500 dark:text-red-200'
+                          : isChosen
+                            ? 'border-amber-500 bg-amber-500/20 font-bold text-amber-700 ring-1 ring-amber-500 dark:text-amber-300'
+                            : isFull
+                              ? 'cursor-not-allowed border-slate-200 bg-slate-200/70 text-slate-400 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-500'
+                              : isHalf
+                                ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 hover:border-amber-500 dark:text-amber-300'
+                                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:border-emerald-500 dark:text-emerald-300'
+                      }`}
+                    >
+                      {isHalf ? `${slotNum}${openHalf}` : slotNum}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {slotConflicts.length > 0 && (
+                <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-600 dark:text-red-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    Slot conflict at{' '}
+                    {slotConflicts.map((c) => `${c.slotLabel} (${c.ownerLabel})`).join(', ')}.
+                    Choose an open slot or switch to Tandem if sharing a half-slot.
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Label, Amps & Role */}
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium">Circuit Label</label>
+              <label htmlFor={`${baseId}-label`} className="mb-1 block text-xs font-medium">
+                Circuit Label
+              </label>
               <input
+                id={`${baseId}-label`}
                 type="text"
+                required
+                aria-required="true"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="Kitchen Outlets, Fridge, HVAC Condenser..."
@@ -353,16 +729,26 @@ export function BreakerEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Amperage</label>
+              <label htmlFor={`${baseId}-amp-preset`} className="mb-1 block text-xs font-medium">
+                Amperage
+              </label>
               <div className="flex gap-1.5">
                 <select
+                  id={`${baseId}-amp-preset`}
                   value={
-                    RESIDENTIAL_AMP_PRESETS.includes(Number(amperage) as never)
-                      ? amperage
-                      : 'custom'
+                    isCustomAmp || !isExactPresetAmp(amperage) ? 'custom' : amperage
                   }
                   onChange={(e) => {
-                    if (e.target.value !== 'custom') setAmperage(e.target.value);
+                    if (e.target.value === 'custom') {
+                      setIsCustomAmp(true);
+                      requestAnimationFrame(() => {
+                        customAmpInputRef.current?.focus();
+                        customAmpInputRef.current?.select();
+                      });
+                    } else {
+                      setIsCustomAmp(false);
+                      handleAmperageChange(e.target.value);
+                    }
                   }}
                   disabled={deviceRole === 'blank'}
                   className="w-1/2 rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -375,12 +761,14 @@ export function BreakerEditorModal({
                   <option value="custom">Custom</option>
                 </select>
                 <input
+                  ref={customAmpInputRef}
                   type="number"
+                  aria-label="Custom amperage"
                   min={1}
                   max={1000}
                   disabled={deviceRole === 'blank'}
                   value={amperage}
-                  onChange={(e) => setAmperage(e.target.value)}
+                  onChange={(e) => handleAmperageChange(e.target.value)}
                   placeholder="Amps"
                   className="w-1/2 rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                 />
@@ -390,10 +778,13 @@ export function BreakerEditorModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium">Device Role</label>
+              <label htmlFor={`${baseId}-role`} className="mb-1 block text-xs font-medium">
+                Device Role
+              </label>
               <select
+                id={`${baseId}-role`}
                 value={deviceRole}
-                onChange={(e) => setDeviceRole(e.target.value as DeviceRole)}
+                onChange={(e) => handleDeviceRoleChange(e.target.value as DeviceRole)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
               >
                 {(Object.keys(DEVICE_ROLE_LABELS) as DeviceRole[]).map((role) => (
@@ -405,8 +796,11 @@ export function BreakerEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Protection Type</label>
+              <label htmlFor={`${baseId}-protection`} className="mb-1 block text-xs font-medium">
+                Protection Type
+              </label>
               <select
+                id={`${baseId}-protection`}
                 value={protectionType}
                 onChange={(e) => setProtectionType(e.target.value as ProtectionType)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -420,9 +814,12 @@ export function BreakerEditorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">Category &amp; Color</label>
+              <label htmlFor={`${baseId}-category`} className="mb-1 block text-xs font-medium">
+                Category &amp; Color
+              </label>
               <div className="flex gap-1.5">
                 <select
+                  id={`${baseId}-category`}
                   value={category}
                   onChange={(e) => handleCategoryChange(e.target.value)}
                   className="flex-1 rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -435,6 +832,7 @@ export function BreakerEditorModal({
                 </select>
                 <input
                   type="color"
+                  aria-label="Circuit color"
                   value={color}
                   onChange={(e) => setColor(e.target.value)}
                   className="h-9 w-9 cursor-pointer rounded-lg border border-slate-300 bg-transparent p-0.5 dark:border-slate-700"
@@ -445,18 +843,25 @@ export function BreakerEditorModal({
 
           {deviceRole === 'subpanel_feeder' && (
             <div>
-              <label className="mb-1 block text-xs font-medium">
+              <label htmlFor={`${baseId}-target-panel`} className="mb-1 block text-xs font-medium">
                 Fed Subpanel
               </label>
               <select
+                id={`${baseId}-target-panel`}
                 value={targetPanelId}
                 onChange={(e) => setTargetPanelId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="">— Select Subpanel —</option>
+                {preservedMissingTarget && breaker?.target_panel_id && (
+                  <option value={breaker.target_panel_id}>
+                    {breaker.target_panel_name || breaker.target_panel_id} (archived / inactive)
+                  </option>
+                )}
                 {otherPanels.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({p.location || p.total_slots + ' spaces'})
+                    {p.name} ({p.location || p.total_slots + ' spaces'}
+                    {p.status !== 'active' ? ` · ${p.status}` : ''})
                   </option>
                 ))}
               </select>
@@ -470,11 +875,15 @@ export function BreakerEditorModal({
             </div>
             <div className="grid gap-3 sm:grid-cols-4">
               <div>
-                <label className="mb-1 block text-xs font-medium">Voltage</label>
+                <label htmlFor={`${baseId}-voltage`} className="mb-1 block text-xs font-medium">
+                  Voltage
+                </label>
                 <select
+                  id={`${baseId}-voltage`}
                   value={circuitVoltage}
+                  disabled={deviceRole === 'blank'}
                   onChange={(e) => setCircuitVoltage(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
                 >
                   <option value="">Unspecified</option>
                   <option value="120V">120V</option>
@@ -484,11 +893,18 @@ export function BreakerEditorModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Wire Gauge</label>
+                <label htmlFor={`${baseId}-wire-gauge`} className="mb-1 block text-xs font-medium">
+                  Wire Gauge
+                </label>
                 <select
+                  id={`${baseId}-wire-gauge`}
                   value={wireGauge}
-                  onChange={(e) => setWireGauge(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  disabled={deviceRole === 'blank'}
+                  onChange={(e) => {
+                    setWireGaugeTouched(true);
+                    setWireGauge(e.target.value);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
                 >
                   <option value="">Unknown</option>
                   {WIRE_GAUGE_PRESETS.map((g) => (
@@ -500,8 +916,11 @@ export function BreakerEditorModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Conductor</label>
+                <label htmlFor={`${baseId}-conductor`} className="mb-1 block text-xs font-medium">
+                  Conductor
+                </label>
                 <select
+                  id={`${baseId}-conductor`}
                   value={conductorMaterial}
                   onChange={(e) =>
                     setConductorMaterial(e.target.value as ConductorMaterial)
@@ -516,8 +935,11 @@ export function BreakerEditorModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Ground Wire</label>
+                <label htmlFor={`${baseId}-ground`} className="mb-1 block text-xs font-medium">
+                  Ground Wire
+                </label>
                 <select
+                  id={`${baseId}-ground`}
                   value={isGrounded}
                   onChange={(e) => setIsGrounded(e.target.value as GroundedState)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
@@ -531,10 +953,11 @@ export function BreakerEditorModal({
 
             <div className="mt-3 grid gap-3 sm:grid-cols-2 items-center">
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label htmlFor={`${baseId}-mwbc`} className="mb-1 block text-xs font-medium">
                   MWBC Handle-Tie Group (optional)
                 </label>
                 <input
+                  id={`${baseId}-mwbc`}
                   type="text"
                   value={handleTieGroup}
                   onChange={(e) => setHandleTieGroup(e.target.value)}
@@ -547,6 +970,7 @@ export function BreakerEditorModal({
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
+                    disabled={deviceRole === 'blank'}
                     checked={isGeneratorBacked}
                     onChange={(e) => setIsGeneratorBacked(e.target.checked)}
                     className="h-4 w-4 rounded"
@@ -566,9 +990,22 @@ export function BreakerEditorModal({
             </div>
           </div>
 
+          {isEdit && deviceRole !== 'blank' && (
+            <BreakerLoadsCard
+              estimatedLoadAmps={loads?.estimated_load_amps ?? breaker.estimated_load_amps}
+              breakerAmpsInput={amperage}
+              loads={loads}
+              loading={loadsLoading}
+              loadsError={loadsError}
+            />
+          )}
+
           <div>
-            <label className="mb-1 block text-xs font-medium">Notes</label>
+            <label htmlFor={`${baseId}-notes`} className="mb-1 block text-xs font-medium">
+              Notes
+            </label>
             <textarea
+              id={`${baseId}-notes`}
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -606,9 +1043,9 @@ export function BreakerEditorModal({
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="rounded-lg border border-slate-400 px-3 py-1.5 font-medium"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  Cancel
+                  Keep Breaker
                 </button>
               </div>
             </div>
@@ -618,8 +1055,9 @@ export function BreakerEditorModal({
             {isEdit && !confirmDelete ? (
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete
@@ -631,8 +1069,9 @@ export function BreakerEditorModal({
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={saving}
                 onClick={onClose}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
@@ -646,7 +1085,113 @@ export function BreakerEditorModal({
             </div>
           </div>
         </form>
+    </Modal>
+  );
+}
+
+function BreakerLoadsCard({
+  estimatedLoadAmps,
+  breakerAmpsInput,
+  loads,
+  loading,
+  loadsError,
+}: {
+  estimatedLoadAmps: number;
+  breakerAmpsInput: string;
+  loads: BreakerLoadsResponse | null;
+  loading: boolean;
+  loadsError: string | null;
+}) {
+  const parsedAmps = Number.parseInt(breakerAmpsInput, 10);
+  const breakerAmps = Number.isFinite(parsedAmps) && parsedAmps > 0 ? parsedAmps : null;
+  const status = getCircuitLoadStatus(estimatedLoadAmps, breakerAmps);
+  const fixturesWithAccessories =
+    loads?.fixtures.filter((f) => f.accessories.length > 0) ?? [];
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+          <PlugZap className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+          Circuit Load Calculation
+        </div>
+        <span
+          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+            status.level === 'overload'
+              ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+              : status.level === 'high'
+                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                : status.level === 'ok'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+          }`}
+        >
+          {formatAmps(estimatedLoadAmps)}A
+          {breakerAmps ? ` / ${breakerAmps}A` : ''}
+          {status.pct !== null ? ` (${status.pct}%)` : ''}
+        </span>
       </div>
+
+      {breakerAmps !== null && (
+        <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div
+            className={`h-full rounded-full transition-all ${
+              status.level === 'overload'
+                ? 'bg-red-500'
+                : status.level === 'high'
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-500'
+            }`}
+            style={{ width: `${Math.min(100, status.pct ?? 0)}%` }}
+          />
+          <div
+            className="absolute inset-y-0 left-[80%] w-0.5 bg-slate-500/70 dark:bg-slate-400/70"
+            title="80% continuous load threshold"
+          />
+        </div>
+      )}
+
+      {loading ? (
+        <div className="text-[11px] text-slate-600 dark:text-slate-400">Loading outlet accessories...</div>
+      ) : loadsError ? (
+        <div className="text-[11px] text-red-700 dark:text-red-300">{loadsError}</div>
+      ) : fixturesWithAccessories.length === 0 ? (
+        <div className="text-[11px] text-slate-600 dark:text-slate-400">
+          No outlet accessories attached to fixtures on this circuit.
+        </div>
+      ) : (
+        <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+          {fixturesWithAccessories.map((fx) => (
+            <div
+              key={fx.fixture_id}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="flex items-center justify-between gap-2 font-medium">
+                <span className="truncate">
+                  {fx.fixture_name}
+                  <span className="ml-1.5 text-[10px] font-normal text-slate-600 dark:text-slate-400">
+                    {fx.room_name ? `${fx.room_name} · ` : ''}
+                    {fx.floor_name}
+                  </span>
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                  {formatAmps(fx.total_load_amps)}A
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {fx.accessories.map((acc) => (
+                  <span
+                    key={acc.id}
+                    className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A)
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

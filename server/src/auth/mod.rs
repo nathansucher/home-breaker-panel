@@ -25,7 +25,9 @@ pub const SESSION_COOKIE_NAME: &str = "hbp_session";
 pub const SESSION_HOURS_DEFAULT: i64 = 24;
 pub const SESSION_DAYS_REMEMBER: i64 = 30;
 pub const MIN_PASSWORD_LEN: usize = 8;
+pub const MAX_PASSWORD_LEN: usize = 1024;
 pub const MAX_USERNAME_LEN: usize = 64;
+pub const MAX_ACTIVE_SESSIONS: i64 = 20;
 
 #[derive(Debug, Clone)]
 pub struct AuthSession {
@@ -133,7 +135,10 @@ pub async fn hash_password(
         argon2
             .hash_password(password.as_bytes())
             .map(|hash| hash.to_string())
-            .map_err(|e| AppError::BadRequest(format!("Failed to hash password: {e}")))
+            .map_err(|e| {
+                tracing::error!(error = %e, "Argon2 password hashing failed");
+                AppError::internal(e)
+            })
     })
     .await
     .map_err(AppError::internal)?
@@ -200,6 +205,49 @@ pub async fn create_session(
     .execute(pool)
     .await?;
 
+    // Cap active sessions per user to prevent unbounded table growth.
+    let _ = sqlx::query(
+        r#"
+        DELETE FROM auth_sessions
+        WHERE user_id = ?
+          AND token_hash NOT IN (
+              SELECT token_hash FROM auth_sessions
+              WHERE user_id = ?
+              ORDER BY created_at DESC
+              LIMIT ?
+          )
+        "#,
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .bind(MAX_ACTIVE_SESSIONS)
+    .execute(pool)
+    .await;
+
+    Ok((token, duration.num_seconds()))
+}
+
+pub async fn insert_session_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: i64,
+    duration: ChronoDuration,
+) -> Result<(String, i64), AppError> {
+    let token = generate_session_token();
+    let token_hash = hash_token(&token);
+    let now = Utc::now();
+    let expires_at = (now + duration).to_rfc3339();
+    let created_at = now.to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO auth_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(&token_hash)
+    .bind(user_id)
+    .bind(&expires_at)
+    .bind(&created_at)
+    .execute(&mut **tx)
+    .await?;
+
     Ok((token, duration.num_seconds()))
 }
 
@@ -249,9 +297,9 @@ pub async fn seed_initial_user_if_configured(
         }
         (Some(_), None) | (None, Some(_)) => {
             if count_row.count == 0 {
-                tracing::warn!(
-                    "Only one of APP_USERNAME or APP_PASSWORD is set; skipping initial user seeding"
-                );
+                return Err(AppError::BadRequest(
+                    "Both APP_USERNAME and APP_PASSWORD (or APP_PASSWORD_FILE) must be set together when auth_user is uninitialized".to_string(),
+                ));
             }
         }
         (None, None) => {}
@@ -276,24 +324,38 @@ pub fn validate_password(password: &str) -> Result<(), AppError> {
             "Password must be at least {MIN_PASSWORD_LEN} characters"
         )));
     }
+    if password.len() > MAX_PASSWORD_LEN {
+        return Err(AppError::BadRequest(format!(
+            "Password must be at most {MAX_PASSWORD_LEN} characters"
+        )));
+    }
     Ok(())
 }
 
-pub fn should_set_secure_cookie(mode: CookieSecureMode, headers: &HeaderMap) -> bool {
+pub fn should_set_secure_cookie(
+    mode: CookieSecureMode,
+    headers: &HeaderMap,
+    trust_proxy: bool,
+) -> bool {
     match mode {
         CookieSecureMode::True => true,
         CookieSecureMode::False => false,
-        CookieSecureMode::Auto => headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .map(|proto| {
-                proto
-                    .split(',')
-                    .next()
-                    .map(str::trim)
-                    .is_some_and(|p| p.eq_ignore_ascii_case("https"))
-            })
-            .unwrap_or(false),
+        CookieSecureMode::Auto => {
+            if !trust_proxy {
+                return false;
+            }
+            headers
+                .get("x-forwarded-proto")
+                .and_then(|v| v.to_str().ok())
+                .map(|proto| {
+                    proto
+                        .split(',')
+                        .next()
+                        .map(str::trim)
+                        .is_some_and(|p| p.eq_ignore_ascii_case("https"))
+                })
+                .unwrap_or(false)
+        }
     }
 }
 

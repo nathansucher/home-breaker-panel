@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRightLeft,
   Cpu,
   Layers,
   Printer,
   Route,
   X,
 } from 'lucide-react';
-import { getFloor, listFloors } from '../../api/floors';
+import { getFloor, listFloors, updateFixture } from '../../api/floors';
 import { getPanel, listPanels } from '../../api/panels';
 import { ApiError } from '../../api/client';
-import { Fixture, FloorDetail, Room } from '../../types/floor';
-import { Breaker, PanelDetail } from '../../types/panel';
+import { Fixture, FloorDetail, Room, formatAmps, isOutletFixtureType } from '../../types/floor';
+import { Breaker, PanelDetail, getCircuitLoadStatus } from '../../types/panel';
 import { getUpstreamGfciChain } from '../../utils/floorGeometry';
 import { formatSlotSummary } from '../../utils/panelGeometry';
 import { FloorCanvas } from '../floorplan/FloorCanvas';
@@ -22,6 +23,30 @@ interface SplitTraceViewProps {
   initialBreakerId?: string | null;
   initialFloorId?: string | null;
   initialFixtureId?: string | null;
+  panelJumpNonce?: number | null;
+  floorJumpNonce?: number | null;
+  onPanelJumpConsumed?: (nonce: number) => void;
+  onFloorJumpConsumed?: (nonce: number) => void;
+}
+
+function getTracedBreakerIdsForBreaker(
+  breakerId: string,
+  allBreakersMap: Map<string, { panel: PanelDetail; breaker: Breaker }>
+): Set<string> {
+  const set = new Set<string>([breakerId]);
+  const entry = allBreakersMap.get(breakerId);
+  if (
+    entry &&
+    entry.panel.bus_type === 'split_bus' &&
+    entry.breaker.device_role === 'lower_bus_main'
+  ) {
+    for (const b of entry.panel.breakers) {
+      if (b.bus_section === 'lower') {
+        set.add(b.id);
+      }
+    }
+  }
+  return set;
 }
 
 export function SplitTraceView({
@@ -29,6 +54,10 @@ export function SplitTraceView({
   initialBreakerId = null,
   initialFloorId = null,
   initialFixtureId = null,
+  panelJumpNonce = null,
+  floorJumpNonce = null,
+  onPanelJumpConsumed,
+  onFloorJumpConsumed,
 }: SplitTraceViewProps) {
   const [panels, setPanels] = useState<PanelDetail[]>([]);
   const [floors, setFloors] = useState<FloorDetail[]>([]);
@@ -45,22 +74,32 @@ export function SplitTraceView({
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
 
   const [mobilePane, setMobilePane] = useState<'panel' | 'floor'>('panel');
+  const [assignMode, setAssignMode] = useState(false);
+  const [savingFixtureId, setSavingFixtureId] = useState<string | null>(null);
+  const [assignError, setAssignError] = useState<string | null>(null);
   const [showPrint, setShowPrint] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const loadSeqRef = useRef(0);
+  const appliedPanelJumpNonceRef = useRef<number | null>(null);
+  const appliedFloorJumpNonceRef = useRef<number | null>(null);
+
   const loadAll = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       setError(null);
       const [panelSummaries, floorSummaries] = await Promise.all([
         listPanels('active'),
         listFloors(),
       ]);
+      if (seq !== loadSeqRef.current) return;
 
       const [panelDetails, floorDetails] = await Promise.all([
         Promise.all(panelSummaries.map((p) => getPanel(p.id))),
         Promise.all(floorSummaries.map((f) => getFloor(f.id))),
       ]);
+      if (seq !== loadSeqRef.current) return;
 
       setPanels(panelDetails);
       setFloors(floorDetails);
@@ -76,9 +115,13 @@ export function SplitTraceView({
           : floorDetails[0]?.id ?? null
       );
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load trace data.');
+      if (seq === loadSeqRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load trace data.');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -87,11 +130,26 @@ export function SplitTraceView({
   }, [loadAll]);
 
   useEffect(() => {
-    if (initialPanelId) setActivePanelId(initialPanelId);
-    if (initialBreakerId !== undefined) setSelectedBreakerId(initialBreakerId);
-    if (initialFloorId) setActiveFloorId(initialFloorId);
-    if (initialFixtureId !== undefined) setSelectedFixtureId(initialFixtureId);
-  }, [initialPanelId, initialBreakerId, initialFloorId, initialFixtureId]);
+    if (panelJumpNonce != null && appliedPanelJumpNonceRef.current !== panelJumpNonce) {
+      appliedPanelJumpNonceRef.current = panelJumpNonce;
+      if (initialPanelId) setActivePanelId(initialPanelId);
+      setSelectedBreakerId(initialBreakerId ?? null);
+      setHoveredBreakerId(null);
+      setSelectedRoomId(null);
+      onPanelJumpConsumed?.(panelJumpNonce);
+    }
+  }, [panelJumpNonce, initialPanelId, initialBreakerId, onPanelJumpConsumed]);
+
+  useEffect(() => {
+    if (floorJumpNonce != null && appliedFloorJumpNonceRef.current !== floorJumpNonce) {
+      appliedFloorJumpNonceRef.current = floorJumpNonce;
+      if (initialFloorId) setActiveFloorId(initialFloorId);
+      setSelectedFixtureId(initialFixtureId ?? null);
+      setHoveredBreakerId(null);
+      setSelectedRoomId(null);
+      onFloorJumpConsumed?.(floorJumpNonce);
+    }
+  }, [floorJumpNonce, initialFloorId, initialFixtureId, onFloorJumpConsumed]);
 
   const activePanel = useMemo(
     () => panels.find((p) => p.id === activePanelId) ?? null,
@@ -120,24 +178,13 @@ export function SplitTraceView({
 
   // Compute active traced breaker set (supports Bulldog lower_bus_main cascade + room selection!)
   const tracedBreakerIds = useMemo(() => {
-    const set = new Set<string>();
-
     const primaryBreakerId = hoveredBreakerId ?? selectedBreakerId;
     if (primaryBreakerId) {
-      set.add(primaryBreakerId);
-      const entry = allBreakersMap.get(primaryBreakerId);
-      if (
-        entry &&
-        entry.panel.bus_type === 'split_bus' &&
-        entry.breaker.device_role === 'lower_bus_main'
-      ) {
-        for (const b of entry.panel.breakers) {
-          if (b.bus_section === 'lower') {
-            set.add(b.id);
-          }
-        }
-      }
-    } else if (selectedRoomId && activeFloor) {
+      return getTracedBreakerIdsForBreaker(primaryBreakerId, allBreakersMap);
+    }
+
+    const set = new Set<string>();
+    if (selectedRoomId && activeFloor) {
       for (const fx of activeFloor.fixtures) {
         if (fx.room_id === selectedRoomId && fx.breaker_id) {
           set.add(fx.breaker_id);
@@ -180,17 +227,30 @@ export function SplitTraceView({
   }, [floors, tracedBreakerIds]);
 
   function handleSelectBreaker(breaker: Breaker) {
+    setHoveredBreakerId(null);
     setSelectedRoomId(null);
     setSelectedFixtureId(null);
-    setSelectedBreakerId((prev) => (prev === breaker.id ? null : breaker.id));
 
-    // If breaker feeds a subpanel and no fixtures match directly on current floor, leave panel active;
-    // if fixtures match on another floor only, jump to that floor automatically.
+    const nextSelectedId = selectedBreakerId === breaker.id ? null : breaker.id;
+    setSelectedBreakerId(nextSelectedId);
+
+    if (!nextSelectedId) return;
+
+    // Include cascaded breakers (e.g., split-bus lower_bus_main) when finding matching floors.
+    // Auto-switch only on explicit breaker selection so manual floor tab clicks are never overridden.
+    const targetBreakerIds = getTracedBreakerIdsForBreaker(
+      nextSelectedId,
+      allBreakersMap
+    );
     const hitsOnActiveFloor =
-      activeFloor?.fixtures.some((fx) => fx.breaker_id === breaker.id) ?? false;
+      activeFloor?.fixtures.some(
+        (fx) => fx.breaker_id !== null && targetBreakerIds.has(fx.breaker_id)
+      ) ?? false;
     if (!hitsOnActiveFloor) {
       const firstFloorWithHit = floors.find((f) =>
-        f.fixtures.some((fx) => fx.breaker_id === breaker.id)
+        f.fixtures.some(
+          (fx) => fx.breaker_id !== null && targetBreakerIds.has(fx.breaker_id)
+        )
       );
       if (firstFloorWithHit) {
         setActiveFloorId(firstFloorWithHit.id);
@@ -198,11 +258,55 @@ export function SplitTraceView({
     }
   }
 
+  async function reassignFixture(fixture: Fixture, nextBreakerId: string | null) {
+    setSavingFixtureId(fixture.id);
+    setAssignError(null);
+    try {
+      const updated = await updateFixture(fixture.id, {
+        room_id: fixture.room_id,
+        breaker_id: nextBreakerId,
+        protected_by_fixture_id: fixture.protected_by_fixture_id,
+        linked_panel_id: fixture.linked_panel_id,
+        name: fixture.name,
+        fixture_type: fixture.fixture_type,
+        x: fixture.x,
+        y: fixture.y,
+        notes: fixture.notes,
+      });
+      // Invalidate any earlier in-flight loadAll() before applying optimistic state.
+      loadSeqRef.current += 1;
+      setFloors((prev) =>
+        prev.map((f) =>
+          f.id === updated.floor_id
+            ? {
+                ...f,
+                fixtures: f.fixtures.map((fx) => (fx.id === updated.id ? updated : fx)),
+              }
+            : f
+        )
+      );
+      void loadAll();
+    } catch (err) {
+      setAssignError(
+        err instanceof ApiError ? err.message : 'Failed to reassign fixture circuit.'
+      );
+    } finally {
+      setSavingFixtureId(null);
+    }
+  }
+
   function handleSelectFixture(fixture: Fixture | null) {
+    setHoveredBreakerId(null);
     setSelectedRoomId(null);
     setSelectedFixtureId(fixture?.id ?? null);
     if (!fixture) {
-      setSelectedBreakerId(null);
+      if (!assignMode) setSelectedBreakerId(null);
+      return;
+    }
+    if (assignMode && selectedBreakerId) {
+      if (fixture.breaker_id !== selectedBreakerId) {
+        void reassignFixture(fixture, selectedBreakerId);
+      }
       return;
     }
     if (fixture.linked_panel_id) {
@@ -222,7 +326,14 @@ export function SplitTraceView({
   }
 
   function handleSelectRoom(room: Room | null) {
+    setHoveredBreakerId(null);
     setSelectedFixtureId(null);
+    if (assignMode) {
+      if (!selectedBreakerId) {
+        setSelectedRoomId(room?.id ?? null);
+      }
+      return;
+    }
     setSelectedBreakerId(null);
     setSelectedRoomId(room?.id ?? null);
 
@@ -249,10 +360,18 @@ export function SplitTraceView({
   const gfciChain = selectedFixture
     ? getUpstreamGfciChain(selectedFixture, allFixtures)
     : [];
+  const primaryBreakerId = hoveredBreakerId ?? selectedBreakerId;
+  const primaryBreaker = primaryBreakerId
+    ? allBreakersMap.get(primaryBreakerId)?.breaker ?? null
+    : null;
+  const primaryLoadStatus =
+    primaryBreaker && primaryBreaker.device_role !== 'blank'
+      ? getCircuitLoadStatus(primaryBreaker.estimated_load_amps, primaryBreaker.amperage)
+      : { pct: null, level: 'none' as const };
 
   if (loading) {
     return (
-      <div className="py-12 text-center text-sm text-slate-400">
+      <div className="py-12 text-center text-sm text-slate-600 dark:text-slate-400">
         Loading split trace workspace...
       </div>
     );
@@ -260,7 +379,7 @@ export function SplitTraceView({
 
   if (error) {
     return (
-      <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-500">
+      <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-400">
         {error}
       </div>
     );
@@ -299,7 +418,7 @@ export function SplitTraceView({
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
                     floor.id === activeFloorId
                       ? 'bg-amber-500 text-slate-950 font-semibold'
-                      : 'bg-amber-500/15 text-amber-500 hover:bg-amber-500/25'
+                      : 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300'
                   }`}
                 >
                   {floor.name} ({count})
@@ -309,8 +428,37 @@ export function SplitTraceView({
           )}
 
           {selectedFixture && gfciChain.length > 0 && (
-            <span className="text-xs font-medium text-cyan-500">
+            <span className="text-xs font-medium text-cyan-700 dark:text-cyan-400">
               GFCI: {gfciChain.map((g) => g.name).join(' → ')}
+            </span>
+          )}
+
+          {primaryBreaker && primaryLoadStatus.level !== 'none' && (
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                primaryLoadStatus.level === 'overload'
+                  ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                  : primaryLoadStatus.level === 'high'
+                    ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              Load: {formatAmps(primaryBreaker.estimated_load_amps)}A
+              {primaryBreaker.amperage ? ` / ${primaryBreaker.amperage}A` : ''}
+              {primaryLoadStatus.pct !== null ? ` (${primaryLoadStatus.pct}%)` : ''}
+            </span>
+          )}
+
+          {selectedBreakerId && assignMode && allBreakersMap.has(selectedBreakerId) && (
+            <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+              Click fixtures to assign → #{formatSlotSummary(allBreakersMap.get(selectedBreakerId)!.breaker.slots)}{' '}
+              ({allBreakersMap.get(selectedBreakerId)!.breaker.label || 'Unnamed'})
+            </span>
+          )}
+
+          {!selectedBreakerId && assignMode && (
+            <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              Select a breaker on the left, then click fixtures to assign
             </span>
           )}
 
@@ -325,7 +473,20 @@ export function SplitTraceView({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAssignMode((v) => !v)}
+            title="When enabled, select a breaker on the left and click fixtures on the floor plan to assign them to that circuit"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              assignMode
+                ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            <span>Reassign Mode</span>
+          </button>
           {/* Mobile basement toggle */}
           <div className="flex lg:hidden rounded-lg border border-slate-300 p-0.5 dark:border-slate-700">
             <button
@@ -334,7 +495,7 @@ export function SplitTraceView({
               className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                 mobilePane === 'panel'
                   ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-500'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               Panel
@@ -345,7 +506,7 @@ export function SplitTraceView({
               className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                 mobilePane === 'floor'
                   ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-500'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               Floor Plan
@@ -356,6 +517,8 @@ export function SplitTraceView({
             <button
               type="button"
               onClick={() => setShowPrint(true)}
+              aria-label="Print Directory"
+              title="Print Directory"
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
             >
               <Printer className="h-3.5 w-3.5" />
@@ -366,9 +529,9 @@ export function SplitTraceView({
       </div>
 
       {/* Desktop Split View / Mobile Switcher */}
-      <div className="grid gap-5 lg:grid-cols-2 items-start">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-start">
         {/* Left: Panel */}
-        <div className={`${mobilePane === 'panel' ? 'block' : 'hidden'} lg:block space-y-3`}>
+        <div className={`${mobilePane === 'panel' ? 'block' : 'hidden'} min-w-0 lg:block space-y-3`}>
           <div className="flex flex-wrap items-center gap-1.5">
             {panels.map((p) => (
               <button
@@ -377,7 +540,7 @@ export function SplitTraceView({
                 onClick={() => setActivePanelId(p.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                   p.id === activePanelId
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                     : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
                 }`}
               >
@@ -394,15 +557,17 @@ export function SplitTraceView({
               selectedBreakerId={selectedBreakerId}
               highlightedBreakerIds={tracedBreakerIds}
               onSelectBreaker={handleSelectBreaker}
-              onHoverBreaker={(b) => setHoveredBreakerId(b?.id ?? null)}
-              onClickEmptySlot={() => {}}
+              onHoverBreaker={(b) => {
+                if (selectedBreakerId || selectedFixtureId || selectedRoomId) return;
+                setHoveredBreakerId(b?.id ?? null);
+              }}
               onJumpToPanel={(pid) => setActivePanelId(pid)}
             />
           )}
         </div>
 
         {/* Right: Floor Plan */}
-        <div className={`${mobilePane === 'floor' ? 'block' : 'hidden'} lg:block space-y-3`}>
+        <div className={`${mobilePane === 'floor' ? 'block' : 'hidden'} min-w-0 lg:block space-y-3`}>
           <div className="flex flex-wrap items-center gap-1.5">
             {floors.map((f) => {
               const hitCount = f.fixtures.filter(
@@ -415,7 +580,7 @@ export function SplitTraceView({
                   onClick={() => setActiveFloorId(f.id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
                     f.id === activeFloorId
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                       : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
                   }`}
                 >
@@ -441,6 +606,56 @@ export function SplitTraceView({
               unassignedOnly={false}
               generatorOnly={false}
               zoom={1}
+              fitToContainer={true}
+              containerClassName={
+                assignMode
+                  ? 'border-2 border-amber-500 ring-2 ring-amber-500/25'
+                  : undefined
+              }
+              banner={
+                assignMode ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-slate-950">
+                        <ArrowRightLeft className="h-3 w-3" />
+                        Reassign Mode
+                      </span>
+                      {selectedBreakerId && allBreakersMap.has(selectedBreakerId) ? (
+                        <span>
+                          Click any fixture pin below to assign it to{' '}
+                          <strong className="text-amber-950 dark:text-amber-300">
+                            #
+                            {formatSlotSummary(
+                              allBreakersMap.get(selectedBreakerId)!.breaker.slots
+                            )}{' '}
+                            (
+                            {allBreakersMap.get(selectedBreakerId)!.breaker.label ||
+                              'Unnamed'}
+                            )
+                          </strong>
+                        </span>
+                      ) : (
+                        <span>
+                          Select a breaker on the left panel, then click a fixture pin below to assign it.
+                        </span>
+                      )}
+                      {savingFixtureId && (
+                        <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                          Saving...
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAssignMode(false)}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-600/35 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-white dark:border-amber-400/40 dark:bg-slate-950/60 dark:text-amber-200 dark:hover:bg-slate-900"
+                    >
+                      <X className="h-3 w-3" />
+                      Exit
+                    </button>
+                  </div>
+                ) : undefined
+              }
               selectedRoomId={selectedRoomId}
               selectedFixtureId={selectedFixtureId}
               highlightedBreakerIds={tracedBreakerIds}
@@ -457,20 +672,84 @@ export function SplitTraceView({
             />
           )}
 
+          {assignError && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+              {assignError}
+            </div>
+          )}
+
           {selectedFixture && (
-            <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
-              <strong>{selectedFixture.name}</strong>
-              {selectedFixture.breaker_id && allBreakersMap.has(selectedFixture.breaker_id) ? (
-                <span className="ml-2 text-slate-500 dark:text-slate-300">
-                  → {allBreakersMap.get(selectedFixture.breaker_id)!.panel.name} · Breaker #
-                  {formatSlotSummary(
-                    allBreakersMap.get(selectedFixture.breaker_id)!.breaker.slots
-                  )}{' '}
-                  ({allBreakersMap.get(selectedFixture.breaker_id)!.breaker.label})
-                </span>
-              ) : (
-                <span className="ml-2 text-amber-500">Unassigned fixture</span>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="min-w-0">
+                <strong>{selectedFixture.name}</strong>
+                {selectedFixture.breaker_id && allBreakersMap.has(selectedFixture.breaker_id) ? (
+                  <span className="ml-2 text-slate-500 dark:text-slate-300">
+                    → {allBreakersMap.get(selectedFixture.breaker_id)!.panel.name} · Breaker #
+                    {formatSlotSummary(
+                      allBreakersMap.get(selectedFixture.breaker_id)!.breaker.slots
+                    )}{' '}
+                    ({allBreakersMap.get(selectedFixture.breaker_id)!.breaker.label})
+                  </span>
+                ) : (
+                  <span className="ml-2 font-medium text-amber-700 dark:text-amber-400">Unassigned fixture</span>
+                )}
+                {isOutletFixtureType(selectedFixture.fixture_type) &&
+                  selectedFixture.accessories.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px]">
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
+                        {formatAmps(selectedFixture.total_load_amps)}A
+                      </span>
+                      {selectedFixture.accessories.map((acc) => (
+                        <span
+                          key={acc.id}
+                          className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        >
+                          {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A)
+                        </span>
+                      ))}
+                    </div>
+                  )}
+              </div>
+
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                <label
+                  htmlFor="trace-reassign-breaker"
+                  className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                >
+                  Circuit:
+                </label>
+                <select
+                  id="trace-reassign-breaker"
+                  disabled={savingFixtureId === selectedFixture.id}
+                  value={selectedFixture.breaker_id ?? ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value || null;
+                    void reassignFixture(selectedFixture, nextId);
+                    if (nextId) {
+                      const owner = allBreakersMap.get(nextId);
+                      if (owner) setActivePanelId(owner.panel.id);
+                      setSelectedBreakerId(nextId);
+                    } else {
+                      setSelectedBreakerId(null);
+                    }
+                  }}
+                  className="min-w-0 max-w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">— Unassigned —</option>
+                  {panels.map((p) => (
+                    <optgroup key={p.id} label={p.name}>
+                      {p.breakers
+                        .filter((b) => b.device_role !== 'blank')
+                        .map((b) => (
+                          <option key={b.id} value={b.id}>
+                            #{formatSlotSummary(b.slots)} · {b.label || 'Unnamed'} (
+                            {b.amperage ? `${b.amperage}A` : '—'})
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
             </div>
           )}
         </div>

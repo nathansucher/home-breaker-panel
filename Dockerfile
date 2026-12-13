@@ -1,16 +1,16 @@
 # Stage 1: Build React frontend
-FROM node:25-alpine AS client-builder
+FROM node:22-alpine AS client-builder
 WORKDIR /app/client
 
 COPY client/package.json client/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 
 COPY client/ ./
 RUN npm run build
 
 # Stage 2: Prepare cargo-chef recipe
 FROM rust:1.100-bookworm AS chef
-RUN cargo install cargo-chef --locked
+RUN cargo install cargo-chef --version 0.1.78 --locked
 WORKDIR /app/server
 
 FROM chef AS planner
@@ -32,7 +32,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home --shell /usr/sbin/nologin appuser \
     && mkdir -p /data/uploads /app/static \
-    && chown -R appuser:appuser /data /app
+    && chown -R appuser:appuser /data
 
 COPY --from=builder /app/server/target/release/home-breaker-panel /usr/local/bin/home-breaker-panel
 COPY --from=client-builder /app/client/dist /app/static

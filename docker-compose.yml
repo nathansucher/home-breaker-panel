@@ -6,14 +6,24 @@ services:
       dockerfile: Dockerfile
     container_name: home-breaker-panel
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
     ports:
-      - "8080:8080"
+      # Bound to localhost by default; change to "8080:8080" only on trusted LANs or behind TLS.
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./data:/data
     environment:
       PORT: "8080"
       DATA_DIR: "/data"
       COOKIE_SECURE: "auto"
-      # Optional: seed initial credentials on first startup only (minimum 8-char password)
+      TRUST_PROXY: "false"
+      # Optional: seed initial credentials on first startup only (remove after first boot)
       # APP_USERNAME: "admin"
       # APP_PASSWORD: "change-me-please"
+      # APP_PASSWORD_FILE: "/run/secrets/app_password"
