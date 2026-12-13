@@ -320,6 +320,10 @@ export function BreakerEditorModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!label.trim()) {
+      setError('Circuit label is required.');
+      return;
+    }
 
     const parsedSlot = Number.parseInt(slotInput, 10);
     const clampedSlot = Number.isFinite(parsedSlot)
@@ -715,6 +719,8 @@ export function BreakerEditorModal({
               <input
                 id={`${baseId}-label`}
                 type="text"
+                required
+                aria-required="true"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="Kitchen Outlets, Fridge, HVAC Condenser..."
