@@ -8,7 +8,7 @@ use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
-use crate::domain::accessory_catalog::round_amps;
+use crate::domain::accessory_catalog::{fixture_base_load_amps, round_amps};
 use crate::domain::upload_safety::{
     cleanup_upload_if_unreferenced, save_validated_image, MAX_UPLOAD_BYTES,
 };
@@ -465,12 +465,12 @@ async fn hydrate_fixture_dtos(
                 .as_ref()
                 .and_then(|pid| panel_names.get(pid).cloned());
             let accessories = accessories_by_fixture.remove(&f.id).unwrap_or_default();
-            let total_load_amps = round_amps(
-                accessories
-                    .iter()
-                    .map(|a| a.amps * (a.quantity as f64))
-                    .sum(),
-            );
+            let accessory_amps: f64 = accessories
+                .iter()
+                .map(|a| a.amps * (a.quantity as f64))
+                .sum();
+            let total_load_amps =
+                round_amps(accessory_amps + fixture_base_load_amps(&f.fixture_type));
 
             FixtureDto {
                 id: f.id,

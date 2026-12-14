@@ -457,7 +457,7 @@ async fn catalog_crud_validation_and_fixture_type_guards() {
     assert_eq!(updated["amps"], 0.75);
     assert_eq!(updated["quantity"], 3);
 
-    // b15_id now has: (0.75 * 3) + 3.5 + 1.0 = 6.75A
+    // b15_id now has: (0.75 * 3) + 3.5 + 1.0 + 0.5 (light fixture) = 7.25A
     let (s, panel_detail) =
         api_json(&app, &cookie, Method::GET, &format!("/api/panels/{panel_id}"), None).await;
     assert_eq!(s, StatusCode::OK);
@@ -467,7 +467,7 @@ async fn catalog_crud_validation_and_fixture_type_guards() {
         .iter()
         .find(|b| b["id"] == b15_id)
         .unwrap();
-    assert_eq!(b15_dto["estimated_load_amps"], 6.75);
+    assert_eq!(b15_dto["estimated_load_amps"], 7.25);
     assert_eq!(b15_dto["outlet_accessory_count"], 3);
 
     // 5. Fixture type guard while accessories exist
@@ -1438,6 +1438,168 @@ async fn zip_backup_negative_cases_and_upgrade_cutover_revert_preserve_outlet_lo
             .unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn light_fixtures_included_switches_excluded_and_furnace_blower_in_catalog() {
+    let tmp = std::env::temp_dir().join(format!("hbp-light-load-{}", uuid::Uuid::new_v4()));
+    let pool = db::init_memory_pool().await.unwrap();
+    let app = build_router(AppState::new(pool, test_config(tmp.clone())));
+    let cookie = setup_authed_cookie(&app).await;
+
+    // Catalog includes 120V furnace_blower and 240V air_handler_240v
+    let (status, catalog) = api_json(
+        &app,
+        &cookie,
+        Method::GET,
+        "/api/outlet-accessory-catalog",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let items = catalog.as_array().unwrap();
+    assert!(items
+        .iter()
+        .any(|i| i["key"] == "furnace_blower" && i["voltage"] == 120));
+    assert!(items
+        .iter()
+        .any(|i| i["key"] == "air_handler_240v" && i["voltage"] == 240));
+
+    let (panel_id, b15_id, _b20_id, _b240_id) = create_panel_and_breakers(&app, &cookie).await;
+
+    let (status, floor) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        "/api/floors",
+        Some(json!({ "name": "Basement" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let floor_id = floor["id"].as_str().unwrap().to_string();
+
+    // Create 2 light fixtures, 2 switches, and 1 outlet with furnace_blower on b15
+    for name in ["Recessed Light 1", "Recessed Light 2"] {
+        let (s, _) = api_json(
+            &app,
+            &cookie,
+            Method::POST,
+            &format!("/api/floors/{floor_id}/fixtures"),
+            Some(json!({
+                "breaker_id": b15_id,
+                "name": name,
+                "fixture_type": "light",
+                "x": 100.0,
+                "y": 100.0
+            })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+    }
+
+    for name in ["Hall Switch 1", "Hall Switch 2"] {
+        let (s, _) = api_json(
+            &app,
+            &cookie,
+            Method::POST,
+            &format!("/api/floors/{floor_id}/fixtures"),
+            Some(json!({
+                "breaker_id": b15_id,
+                "name": name,
+                "fixture_type": "switch",
+                "x": 150.0,
+                "y": 100.0
+            })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+    }
+
+    let (s, outlet) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(json!({
+            "breaker_id": b15_id,
+            "name": "Utility Outlet",
+            "fixture_type": "outlet",
+            "x": 200.0,
+            "y": 100.0
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let outlet_id = outlet["id"].as_str().unwrap().to_string();
+
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{outlet_id}/accessories"),
+        Some(json!({
+            "catalog_key": "furnace_blower",
+            "quantity": 1,
+            "notes": ""
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    // Expected total: 8.0A (furnace_blower) + 2 * 0.5A (lights) + 0.0A (switches) = 9.0A
+    let (s, panel_detail) =
+        api_json(&app, &cookie, Method::GET, &format!("/api/panels/{panel_id}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let b15_dto = panel_detail["breakers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == b15_id)
+        .unwrap();
+    assert_eq!(b15_dto["estimated_load_amps"], 9.0);
+
+    let (s, loads_dto) = api_json(
+        &app,
+        &cookie,
+        Method::GET,
+        &format!("/api/breakers/{b15_id}/loads"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(loads_dto["estimated_load_amps"], 9.0);
+    let load_fixtures = loads_dto["fixtures"].as_array().unwrap();
+    let light_fx = load_fixtures
+        .iter()
+        .find(|f| f["fixture_type"] == "light")
+        .unwrap();
+    assert_eq!(light_fx["total_load_amps"], 0.5);
+    let switch_fx = load_fixtures
+        .iter()
+        .find(|f| f["fixture_type"] == "switch")
+        .unwrap();
+    assert_eq!(switch_fx["total_load_amps"], 0.0);
+
+    let (s, floor_detail) =
+        api_json(&app, &cookie, Method::GET, &format!("/api/floors/{floor_id}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let floor_fixtures = floor_detail["fixtures"].as_array().unwrap();
+    assert_eq!(
+        floor_fixtures
+            .iter()
+            .find(|f| f["fixture_type"] == "light")
+            .unwrap()["total_load_amps"],
+        0.5
+    );
+    assert_eq!(
+        floor_fixtures
+            .iter()
+            .find(|f| f["fixture_type"] == "switch")
+            .unwrap()["total_load_amps"],
+        0.0
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

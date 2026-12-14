@@ -4,6 +4,7 @@ pub const MAX_ACCESSORIES_PER_OUTLET: i64 = 50;
 pub const MIN_ACCESSORY_AMPS: f64 = 0.01;
 pub const MAX_ACCESSORY_AMPS: f64 = 200.0;
 pub const MAX_ACCESSORY_QUANTITY: i64 = 99;
+pub const DEFAULT_LIGHT_FIXTURE_AMPS: f64 = 0.5;
 
 pub const VALID_ACCESSORY_CATEGORIES: &[&str] = &[
     "kitchen",
@@ -33,6 +34,15 @@ pub fn outlet_expected_voltage(fixture_type: &str) -> Option<i64> {
         "outlet" | "gfci_outlet" => Some(120),
         "outlet_240v" => Some(240),
         _ => None,
+    }
+}
+
+/// Returns the default base load in amps for a fixture itself (excluding plugged-in outlet
+/// accessories). Light fixtures contribute a fixed default load; switches contribute 0.
+pub fn fixture_base_load_amps(fixture_type: &str) -> f64 {
+    match fixture_type {
+        "light" => DEFAULT_LIGHT_FIXTURE_AMPS,
+        _ => 0.0,
     }
 }
 
@@ -174,6 +184,38 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         voltage: 120,
         notes: "1/2 to 3/4 HP intermittent motor",
     },
+    CatalogAccessoryItem {
+        key: "range_hood",
+        name: "Range Hood / Exhaust Fan",
+        category: "kitchen",
+        default_amps: 1.5,
+        voltage: 120,
+        notes: "Under-cabinet or chimney hood fan and light",
+    },
+    CatalogAccessoryItem {
+        key: "wine_cooler",
+        name: "Wine / Beverage Cooler",
+        category: "kitchen",
+        default_amps: 1.5,
+        voltage: 120,
+        notes: "Thermoelectric or compact compressor cooler",
+    },
+    CatalogAccessoryItem {
+        key: "ice_maker",
+        name: "Ice Maker",
+        category: "kitchen",
+        default_amps: 3.0,
+        voltage: 120,
+        notes: "Countertop or under-counter compressor (~300-400W)",
+    },
+    CatalogAccessoryItem {
+        key: "rice_cooker",
+        name: "Rice Cooker",
+        category: "kitchen",
+        default_amps: 6.0,
+        voltage: 120,
+        notes: "700W cooking element",
+    },
     // Living Room & Entertainment (120V)
     CatalogAccessoryItem {
         key: "led_tv",
@@ -222,6 +264,30 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         default_amps: 2.5,
         voltage: 120,
         notes: "Tank pump, light, and heater",
+    },
+    CatalogAccessoryItem {
+        key: "projector",
+        name: "Home Theater Projector",
+        category: "living",
+        default_amps: 2.5,
+        voltage: 120,
+        notes: "250-350W lamp or laser projector",
+    },
+    CatalogAccessoryItem {
+        key: "electric_fireplace",
+        name: "Electric Fireplace Insert",
+        category: "living",
+        default_amps: 12.5,
+        voltage: 120,
+        notes: "1500W heater plus LED flame effect",
+    },
+    CatalogAccessoryItem {
+        key: "recliner_motor",
+        name: "Power Recliner / Lift Chair",
+        category: "living",
+        default_amps: 1.5,
+        voltage: 120,
+        notes: "Intermittent actuator motor",
     },
     // Home Office & Networking (120V)
     CatalogAccessoryItem {
@@ -304,6 +370,38 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         voltage: 120,
         notes: "20-30W USB power adapter",
     },
+    CatalogAccessoryItem {
+        key: "network_switch_poe",
+        name: "PoE Network Switch",
+        category: "office",
+        default_amps: 1.5,
+        voltage: 120,
+        notes: "Managed PoE+ switch powering APs/cameras (~150-200W)",
+    },
+    CatalogAccessoryItem {
+        key: "server_rack",
+        name: "Homelab Server / Rack Gear",
+        category: "office",
+        default_amps: 5.0,
+        voltage: 120,
+        notes: "Continuous rack equipment (~500-650W)",
+    },
+    CatalogAccessoryItem {
+        key: "3d_printer",
+        name: "3D Printer",
+        category: "office",
+        default_amps: 3.5,
+        voltage: 120,
+        notes: "Heated bed warm-up and print (~350-450W)",
+    },
+    CatalogAccessoryItem {
+        key: "standing_desk",
+        name: "Motorized Standing Desk",
+        category: "office",
+        default_amps: 2.0,
+        voltage: 120,
+        notes: "Intermittent dual-motor lift",
+    },
     // Bedroom & Bath (120V)
     CatalogAccessoryItem {
         key: "hair_dryer",
@@ -344,6 +442,14 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         default_amps: 10.0,
         voltage: 120,
         notes: "Instant water/seat heater (~1200W)",
+    },
+    CatalogAccessoryItem {
+        key: "towel_warmer",
+        name: "Electric Towel Warmer",
+        category: "bedroom_bath",
+        default_amps: 1.5,
+        voltage: 120,
+        notes: "150-200W heated rack",
     },
     // Climate & Air (120V)
     CatalogAccessoryItem {
@@ -394,6 +500,38 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         voltage: 120,
         notes: "70-100W AC motor",
     },
+    CatalogAccessoryItem {
+        key: "furnace_blower",
+        name: "Furnace Blower Motor (120V)",
+        category: "climate",
+        default_amps: 8.0,
+        voltage: 120,
+        notes: "1/2 HP PSC blower motor & control board; ECM motors typically 1-4.5A",
+    },
+    CatalogAccessoryItem {
+        key: "attic_fan",
+        name: "Attic / Whole-House Fan",
+        category: "climate",
+        default_amps: 5.0,
+        voltage: 120,
+        notes: "400-650W ventilation fan motor",
+    },
+    CatalogAccessoryItem {
+        key: "radon_fan",
+        name: "Radon Mitigation Fan",
+        category: "climate",
+        default_amps: 0.8,
+        voltage: 120,
+        notes: "60-100W continuous inline fan",
+    },
+    CatalogAccessoryItem {
+        key: "heat_tape",
+        name: "Pipe Heat Tape / Roof Cable",
+        category: "climate",
+        default_amps: 2.0,
+        voltage: 120,
+        notes: "Self-regulating freeze protection (~200-300W)",
+    },
     // Laundry & Utility (120V)
     CatalogAccessoryItem {
         key: "washing_machine",
@@ -434,6 +572,46 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         default_amps: 8.0,
         voltage: 120,
         notes: "1/3 to 1/2 HP motor with startup surge",
+    },
+    CatalogAccessoryItem {
+        key: "tankless_gas_water_heater",
+        name: "Tankless Gas Water Heater (120V)",
+        category: "laundry",
+        default_amps: 1.5,
+        voltage: 120,
+        notes: "Exhaust fan, igniter, and control board",
+    },
+    CatalogAccessoryItem {
+        key: "heat_pump_water_heater_120v",
+        name: "Heat Pump Water Heater (120V)",
+        category: "laundry",
+        default_amps: 8.0,
+        voltage: 120,
+        notes: "120V plug-in hybrid heat pump (~900W)",
+    },
+    CatalogAccessoryItem {
+        key: "water_softener",
+        name: "Water Softener / Filtration",
+        category: "laundry",
+        default_amps: 0.3,
+        voltage: 120,
+        notes: "Control valve and UV/RO transformer",
+    },
+    CatalogAccessoryItem {
+        key: "sewage_ejector_pump",
+        name: "Sewage / Effluent Ejector Pump",
+        category: "laundry",
+        default_amps: 9.5,
+        voltage: 120,
+        notes: "1/2 HP submersible pump",
+    },
+    CatalogAccessoryItem {
+        key: "condensate_pump",
+        name: "HVAC Condensate Pump",
+        category: "laundry",
+        default_amps: 0.8,
+        voltage: 120,
+        notes: "Intermittent 60-90W drain pump",
     },
     // Garage & Workshop (120V)
     CatalogAccessoryItem {
@@ -491,6 +669,46 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         default_amps: 12.0,
         voltage: 120,
         notes: "Drive motor under load",
+    },
+    CatalogAccessoryItem {
+        key: "drill_press",
+        name: "Drill Press / Band Saw",
+        category: "garage",
+        default_amps: 6.0,
+        voltage: 120,
+        notes: "1/2 to 3/4 HP benchtop or floor tool",
+    },
+    CatalogAccessoryItem {
+        key: "bench_grinder",
+        name: "Bench Grinder / Sander",
+        category: "garage",
+        default_amps: 4.0,
+        voltage: 120,
+        notes: "1/2 HP workshop motor",
+    },
+    CatalogAccessoryItem {
+        key: "electric_pressure_washer",
+        name: "Electric Pressure Washer",
+        category: "garage",
+        default_amps: 13.0,
+        voltage: 120,
+        notes: "1500-1800W high-pressure pump",
+    },
+    CatalogAccessoryItem {
+        key: "pellet_grill",
+        name: "Pellet Grill / Smoker",
+        category: "garage",
+        default_amps: 3.0,
+        voltage: 120,
+        notes: "Hot rod igniter startup (~300-400W)",
+    },
+    CatalogAccessoryItem {
+        key: "lawn_tool_charger",
+        name: "Cordless Mower / Yard Tool Charger",
+        category: "garage",
+        default_amps: 3.0,
+        voltage: 120,
+        notes: "40V-80V rapid battery charger",
     },
     // Major 240V Appliances & Receptacles
     CatalogAccessoryItem {
@@ -565,6 +783,54 @@ pub const OUTLET_ACCESSORY_CATALOG: &[CatalogAccessoryItem] = &[
         voltage: 240,
         notes: "240V GFCI-protected spa pack",
     },
+    CatalogAccessoryItem {
+        key: "air_handler_240v",
+        name: "Electric Air Handler / Furnace (240V)",
+        category: "major_240v",
+        default_amps: 21.0,
+        voltage: 240,
+        notes: "240V blower + 5 kW heat strip; blower-only 3-8A, larger kits 31-83A",
+    },
+    CatalogAccessoryItem {
+        key: "water_heater_240v",
+        name: "Electric Water Heater (240V, 4500W)",
+        category: "major_240v",
+        default_amps: 18.8,
+        voltage: 240,
+        notes: "Standard dual-element 4500W tank",
+    },
+    CatalogAccessoryItem {
+        key: "mini_split_240v",
+        name: "Mini-Split Heat Pump (240V)",
+        category: "major_240v",
+        default_amps: 15.0,
+        voltage: 240,
+        notes: "18,000-24,000 BTU inverter heat pump",
+    },
+    CatalogAccessoryItem {
+        key: "well_pump_240v",
+        name: "Submersible Well Pump (240V)",
+        category: "major_240v",
+        default_amps: 10.0,
+        voltage: 240,
+        notes: "3/4 to 1.5 HP deep well pump",
+    },
+    CatalogAccessoryItem {
+        key: "table_saw_240v",
+        name: "Cabinet Table Saw / Planer (240V)",
+        category: "major_240v",
+        default_amps: 13.0,
+        voltage: 240,
+        notes: "3 HP 240V woodworking machine",
+    },
+    CatalogAccessoryItem {
+        key: "sauna_heater_240v",
+        name: "Sauna Heater (240V, 6 kW)",
+        category: "major_240v",
+        default_amps: 25.0,
+        voltage: 240,
+        notes: "Continuous 6000W electric sauna stove",
+    },
 ];
 
 #[cfg(test)]
@@ -616,5 +882,14 @@ mod tests {
         assert_eq!(format_amps_trim(12.5), "12.5");
         assert_eq!(format_amps_trim(12.02), "12.02");
         assert_eq!(format_amps_trim(12.20), "12.2");
+    }
+
+    #[test]
+    fn fixture_base_load_includes_lights_and_excludes_switches() {
+        assert_eq!(fixture_base_load_amps("light"), DEFAULT_LIGHT_FIXTURE_AMPS);
+        assert_eq!(fixture_base_load_amps("switch"), 0.0);
+        assert_eq!(fixture_base_load_amps("outlet"), 0.0);
+        assert!(find_catalog_item("furnace_blower").is_some());
+        assert!(find_catalog_item("air_handler_240v").is_some());
     }
 }

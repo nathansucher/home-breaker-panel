@@ -8,7 +8,7 @@ use sqlx::{FromRow, SqliteConnection};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
-use crate::domain::accessory_catalog::round_amps;
+use crate::domain::accessory_catalog::{fixture_base_load_amps, round_amps};
 use crate::domain::slot_validation::{validate_breaker_placement, BreakerPlacementInput};
 use crate::domain::validation::{validate_hex_color, validate_max_len, MAX_NAME_LEN, MAX_NOTES_LEN};
 use crate::error::AppError;
@@ -387,12 +387,12 @@ pub async fn get_loads(
             let accessories = accessories_by_fixture
                 .remove(&fx.fixture_id)
                 .unwrap_or_default();
-            let total_load_amps = round_amps(
-                accessories
-                    .iter()
-                    .map(|a| a.amps * (a.quantity as f64))
-                    .sum(),
-            );
+            let accessory_amps: f64 = accessories
+                .iter()
+                .map(|a| a.amps * (a.quantity as f64))
+                .sum();
+            let total_load_amps =
+                round_amps(accessory_amps + fixture_base_load_amps(&fx.fixture_type));
             total_breaker_amps += total_load_amps;
             BreakerFixtureLoadDto {
                 fixture_id: fx.fixture_id,
