@@ -206,7 +206,11 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6">
+      <main
+        className={`mx-auto px-4 py-6 ${
+          activeTab === 'trace' ? 'max-w-[1680px]' : 'max-w-7xl'
+        }`}
+      >
         {activeTab === 'panels' && (
           <PanelsView
             key={`panels-${refreshNonce}`}

@@ -540,7 +540,7 @@ export function SplitTraceView({
         className={`grid gap-5 items-start ${
           floorExpanded
             ? 'lg:grid-cols-1'
-            : 'lg:grid-cols-[minmax(360px,0.85fr)_minmax(0,1.4fr)]'
+            : 'lg:grid-cols-[minmax(480px,1fr)_minmax(0,1.35fr)]'
         }`}
       >
         {/* Left: Panel */}
