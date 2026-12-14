@@ -1280,7 +1280,9 @@ export function FloorCanvas({
                     ? `${fix.name} — ${formatAmps(fix.total_load_amps)}A (${fix.accessories
                         .map((a) => `${a.name} ×${a.quantity}`)
                         .join(', ')})`
-                    : fix.name}
+                    : fix.total_load_amps > 0
+                      ? `${fix.name} — ${formatAmps(fix.total_load_amps)}A`
+                      : fix.name}
                 </title>
                 {(isSelected || isHighlighted) && (
                   <circle

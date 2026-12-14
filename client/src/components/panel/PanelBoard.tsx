@@ -708,7 +708,7 @@ function BreakerCard({
                       ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                       : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                 }`}
-                title="Estimated circuit load from plugged-in outlet accessories"
+                title="Estimated circuit load from outlet accessories and light fixtures"
               >
                 {formatAmps(breaker.estimated_load_amps)}A
                 {breaker.amperage ? ` / ${breaker.amperage}A` : ''}

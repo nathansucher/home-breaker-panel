@@ -9,7 +9,9 @@ use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::auth::AuthSession;
-use crate::domain::accessory_catalog::{outlet_expected_voltage, round_amps};
+use crate::domain::accessory_catalog::{
+    outlet_expected_voltage, round_amps, DEFAULT_LIGHT_FIXTURE_AMPS,
+};
 use crate::domain::slot_validation::{
     compute_panel_warnings, slot_phase_leg, validate_panel_config, validate_panel_resize,
     BreakerPlacementInput, PanelValidationConfig, SlotClaim,
@@ -609,6 +611,22 @@ pub async fn fetch_panel_breakers_conn(
     .map(|r| (r.id, (round_amps(r.total_amps), r.item_count)))
     .collect::<HashMap<_, _>>();
 
+    let light_counts = sqlx::query_as::<_, GroupedCountRow>(
+        r#"
+        SELECT f.breaker_id AS id, COUNT(*) AS count
+        FROM fixtures f
+        JOIN breakers b ON b.id = f.breaker_id
+        WHERE b.panel_id = ? AND f.fixture_type = 'light'
+        GROUP BY f.breaker_id
+        "#,
+    )
+    .bind(&panel.id)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|r| (r.id, r.count))
+    .collect::<HashMap<_, _>>();
+
     let mut breakers: Vec<BreakerDto> = rows
         .into_iter()
         .map(|b| {
@@ -632,8 +650,12 @@ pub async fn fetch_panel_breakers_conn(
                 .and_then(|tid| target_panel_names.get(tid).cloned());
             let linked_fixture_count = *fixture_counts.get(&b.id).unwrap_or(&0);
             let linked_accessory_count = *accessory_counts.get(&b.id).unwrap_or(&0);
-            let (estimated_load_amps, outlet_accessory_count) =
+            let (outlet_load_amps, outlet_accessory_count) =
                 outlet_loads.get(&b.id).copied().unwrap_or((0.0, 0));
+            let light_count = *light_counts.get(&b.id).unwrap_or(&0);
+            let estimated_load_amps = round_amps(
+                outlet_load_amps + (light_count as f64) * DEFAULT_LIGHT_FIXTURE_AMPS,
+            );
 
             BreakerDto {
                 id: b.id,

@@ -1105,8 +1105,8 @@ function BreakerLoadsCard({
   const parsedAmps = Number.parseInt(breakerAmpsInput, 10);
   const breakerAmps = Number.isFinite(parsedAmps) && parsedAmps > 0 ? parsedAmps : null;
   const status = getCircuitLoadStatus(estimatedLoadAmps, breakerAmps);
-  const fixturesWithAccessories =
-    loads?.fixtures.filter((f) => f.accessories.length > 0) ?? [];
+  const fixturesWithLoad =
+    loads?.fixtures.filter((f) => f.accessories.length > 0 || f.total_load_amps > 0) ?? [];
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/60">
@@ -1155,13 +1155,13 @@ function BreakerLoadsCard({
         <div className="text-[11px] text-slate-600 dark:text-slate-400">Loading outlet accessories...</div>
       ) : loadsError ? (
         <div className="text-[11px] text-red-700 dark:text-red-300">{loadsError}</div>
-      ) : fixturesWithAccessories.length === 0 ? (
+      ) : fixturesWithLoad.length === 0 ? (
         <div className="text-[11px] text-slate-600 dark:text-slate-400">
-          No outlet accessories attached to fixtures on this circuit.
+          No outlet accessories or light fixtures contributing load on this circuit.
         </div>
       ) : (
         <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
-          {fixturesWithAccessories.map((fx) => (
+          {fixturesWithLoad.map((fx) => (
             <div
               key={fx.fixture_id}
               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
@@ -1179,14 +1179,20 @@ function BreakerLoadsCard({
                 </span>
               </div>
               <div className="mt-1 flex flex-wrap gap-1">
-                {fx.accessories.map((acc) => (
-                  <span
-                    key={acc.id}
-                    className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                  >
-                    {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A)
+                {fx.accessories.length > 0 ? (
+                  fx.accessories.map((acc) => (
+                    <span
+                      key={acc.id}
+                      className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                    >
+                      {acc.name} ×{acc.quantity} ({formatAmps(acc.amps * acc.quantity)}A)
+                    </span>
+                  ))
+                ) : (
+                  <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                    Light fixture (default {formatAmps(fx.total_load_amps)}A)
                   </span>
-                ))}
+                )}
               </div>
             </div>
           ))}
