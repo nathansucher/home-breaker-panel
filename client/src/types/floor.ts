@@ -108,7 +108,7 @@ export const OUTLET_ACCESSORY_CATEGORY_LABELS: Record<string, string> = {
 };
 
 export function outletVoltageForType(type: FixtureType): 120 | 240 | null {
-  if (type === 'outlet' || type === 'gfci_outlet') return 120;
+  if (type === 'outlet' || type === 'gfci_outlet' || type === 'switch') return 120;
   if (type === 'outlet_240v') return 240;
   return null;
 }
