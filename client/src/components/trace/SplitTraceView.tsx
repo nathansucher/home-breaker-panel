@@ -3,9 +3,13 @@ import {
   ArrowRightLeft,
   Cpu,
   Layers,
+  Maximize2,
+  Minimize2,
   Printer,
   Route,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { getFloor, listFloors, updateFixture } from '../../api/floors';
 import { getPanel, listPanels } from '../../api/panels';
@@ -74,6 +78,9 @@ export function SplitTraceView({
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
 
   const [mobilePane, setMobilePane] = useState<'panel' | 'floor'>('panel');
+  const [floorExpanded, setFloorExpanded] = useState(false);
+  const [floorZoom, setFloorZoom] = useState(1);
+  const [floorFitNonce, setFloorFitNonce] = useState(0);
   const [assignMode, setAssignMode] = useState(false);
   const [savingFixtureId, setSavingFixtureId] = useState<string | null>(null);
   const [assignError, setAssignError] = useState<string | null>(null);
@@ -529,9 +536,19 @@ export function SplitTraceView({
       </div>
 
       {/* Desktop Split View / Mobile Switcher */}
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-start">
+      <div
+        className={`grid gap-5 items-start ${
+          floorExpanded
+            ? 'lg:grid-cols-1'
+            : 'lg:grid-cols-[minmax(360px,0.85fr)_minmax(0,1.4fr)]'
+        }`}
+      >
         {/* Left: Panel */}
-        <div className={`${mobilePane === 'panel' ? 'block' : 'hidden'} min-w-0 lg:block space-y-3`}>
+        <div
+          className={`${mobilePane === 'panel' ? 'block' : 'hidden'} min-w-0 ${
+            floorExpanded ? 'lg:hidden' : 'lg:block'
+          } space-y-3`}
+        >
           <div className="flex flex-wrap items-center gap-1.5">
             {panels.map((p) => (
               <button
@@ -568,32 +585,92 @@ export function SplitTraceView({
 
         {/* Right: Floor Plan */}
         <div className={`${mobilePane === 'floor' ? 'block' : 'hidden'} min-w-0 lg:block space-y-3`}>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {floors.map((f) => {
-              const hitCount = f.fixtures.filter(
-                (fx) => fx.breaker_id && tracedBreakerIds.has(fx.breaker_id)
-              ).length;
-              return (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {floors.map((f) => {
+                const hitCount = f.fixtures.filter(
+                  (fx) => fx.breaker_id && tracedBreakerIds.has(fx.breaker_id)
+                ).length;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveFloorId(f.id);
+                      setFloorFitNonce((n) => n + 1);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                      f.id === activeFloorId
+                        ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                    }`}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    {f.name}
+                    {hitCount > 0 && (
+                      <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-slate-950">
+                        {hitCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeFloor && (
+              <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
                 <button
-                  key={f.id}
                   type="button"
-                  onClick={() => setActiveFloorId(f.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                    f.id === activeFloorId
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
-                  }`}
+                  onClick={() =>
+                    setFloorZoom((z) => Math.max(0.4, Math.round((z - 0.15) * 100) / 100))
+                  }
+                  aria-label="Zoom out floor plan"
+                  title="Zoom out"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  <Layers className="h-3.5 w-3.5" />
-                  {f.name}
-                  {hitCount > 0 && (
-                    <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-slate-950">
-                      {hitCount}
-                    </span>
-                  )}
+                  <ZoomOut className="h-3.5 w-3.5" />
                 </button>
-              );
-            })}
+                <span className="min-w-[40px] text-center text-[11px] font-medium tabular-nums text-slate-600 dark:text-slate-300">
+                  {Math.round(floorZoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFloorZoom((z) => Math.min(2.5, Math.round((z + 0.15) * 100) / 100))
+                  }
+                  aria-label="Zoom in floor plan"
+                  title="Zoom in"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFloorFitNonce((n) => n + 1)}
+                  title="Fit floor plan to view (Ctrl/Cmd + Scroll to zoom)"
+                  className="rounded px-1.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Fit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloorExpanded((v) => !v);
+                    setFloorFitNonce((n) => n + 1);
+                  }}
+                  title={floorExpanded ? 'Show split view' : 'Expand floor plan'}
+                  aria-label={floorExpanded ? 'Show split view' : 'Expand floor plan'}
+                  className="hidden lg:inline-flex h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  {floorExpanded ? (
+                    <Minimize2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>{floorExpanded ? 'Split' : 'Expand'}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {activeFloor && (
@@ -605,8 +682,10 @@ export function SplitTraceView({
               colorByCircuit={true}
               unassignedOnly={false}
               generatorOnly={false}
-              zoom={1}
-              fitToContainer={true}
+              zoom={floorZoom}
+              fitNonce={floorFitNonce}
+              onZoomChange={setFloorZoom}
+              fitToContainer={false}
               containerClassName={
                 assignMode
                   ? 'border-2 border-amber-500 ring-2 ring-amber-500/25'
