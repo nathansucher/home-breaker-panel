@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-14
+
+### Added
+
+- Wall switches now support attaching 120V accessory loads (e.g., dishwasher or disposal switches) while defaulting to 0A when no loads are attached.
+
 ## [1.1.1] - 2026-12-14
 
 ### Added

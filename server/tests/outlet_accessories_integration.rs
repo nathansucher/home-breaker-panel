@@ -1601,5 +1601,39 @@ async fn light_fixtures_included_switches_excluded_and_furnace_blower_in_catalog
         0.0
     );
 
+    // Switches can also have 120V loads attached (e.g., dishwasher switch)
+    let switch_id = switch_fx["fixture_id"].as_str().unwrap();
+    let (s, _) = api_json(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("/api/fixtures/{switch_id}/accessories"),
+        Some(json!({
+            "catalog_key": "dishwasher_plug",
+            "quantity": 1,
+            "notes": "Hardwired dishwasher switch"
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    let (s, loads_after_switch) = api_json(
+        &app,
+        &cookie,
+        Method::GET,
+        &format!("/api/breakers/{b15_id}/loads"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(loads_after_switch["estimated_load_amps"], 19.0);
+    let updated_switch = loads_after_switch["fixtures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["fixture_id"] == switch_id)
+        .unwrap();
+    assert_eq!(updated_switch["total_load_amps"], 10.0);
+
     let _ = std::fs::remove_dir_all(&tmp);
 }

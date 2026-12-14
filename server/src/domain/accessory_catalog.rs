@@ -28,10 +28,11 @@ pub struct CatalogAccessoryItem {
     pub notes: &'static str,
 }
 
-/// Returns the expected nominal receptacle voltage for outlet fixture types, or None for non-outlets.
+/// Returns the expected nominal voltage for fixture types that support attached loads
+/// (outlets and switched loads), or None for other fixture types.
 pub fn outlet_expected_voltage(fixture_type: &str) -> Option<i64> {
     match fixture_type {
-        "outlet" | "gfci_outlet" => Some(120),
+        "outlet" | "gfci_outlet" | "switch" => Some(120),
         "outlet_240v" => Some(240),
         _ => None,
     }
@@ -875,7 +876,7 @@ mod tests {
         assert_eq!(outlet_expected_voltage("outlet_240v"), Some(240));
         assert_eq!(outlet_expected_voltage("light"), None);
         assert!(outlet_expected_voltage("outlet").is_some());
-        assert!(outlet_expected_voltage("switch").is_none());
+        assert_eq!(outlet_expected_voltage("switch"), Some(120));
         assert_eq!(round_amps(12.000000000000002), 12.0);
         assert_eq!(round_amps(2.456), 2.46);
         assert_eq!(format_amps_trim(12.0), "12");
