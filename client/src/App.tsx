@@ -14,7 +14,7 @@ export function App() {
       const next = await getAuthStatus();
       setStatus(next);
     } catch {
-      setError('Unable to connect to the Home Breaker Panel backend.');
+      setError('Unable to connect to the Home Ops backend.');
     }
   }, []);
 
@@ -40,7 +40,7 @@ export function App() {
   if (!status) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950 text-sm text-slate-400">
-        Loading Home Breaker Panel...
+        Loading Home Ops...
       </div>
     );
   }

@@ -53,12 +53,33 @@ export interface SearchFixtureHit {
   fixture_type: FixtureType;
 }
 
+export interface SearchMaintenanceHit {
+  id: string;
+  title: string;
+  category: string;
+  status: string;
+  next_due_date: string | null;
+  room_name: string | null;
+  panel_name: string | null;
+}
+
+export interface SearchProjectHit {
+  id: string;
+  title: string;
+  category: string;
+  status: string;
+  priority: string;
+  room_name: string | null;
+}
+
 export interface SearchResponse {
   panels: SearchPanelHit[];
   breakers: SearchBreakerHit[];
   accessories: SearchAccessoryHit[];
   rooms: SearchRoomHit[];
   fixtures: SearchFixtureHit[];
+  maintenance_tasks: SearchMaintenanceHit[];
+  projects: SearchProjectHit[];
 }
 
 export interface BackupImportResponse {
@@ -72,6 +93,9 @@ export interface BackupImportResponse {
     fixtures: number;
     outlet_accessories?: number;
     upgrades: number;
+    maintenance_tasks?: number;
+    maintenance_logs?: number;
+    projects?: number;
     uploads_restored: number;
   };
 }

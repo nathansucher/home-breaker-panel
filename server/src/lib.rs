@@ -205,6 +205,63 @@ pub fn build_router(state: AppState) -> Router {
             "/fixtures/{id}",
             put(routes::fixtures::update).delete(routes::fixtures::delete),
         )
+        .route("/overview", get(routes::overview::get_overview))
+        .route(
+            "/maintenance/tasks",
+            get(routes::maintenance::list_tasks).post(routes::maintenance::create_task),
+        )
+        .route(
+            "/maintenance/tasks/{id}",
+            get(routes::maintenance::get_task)
+                .put(routes::maintenance::update_task)
+                .delete(routes::maintenance::delete_task),
+        )
+        .route(
+            "/maintenance/tasks/{id}/complete",
+            post(routes::maintenance::complete_task),
+        )
+        .route(
+            "/maintenance/logs/{id}",
+            axum::routing::delete(routes::maintenance::delete_log),
+        )
+        .route(
+            "/maintenance/templates",
+            get(routes::maintenance::list_templates),
+        )
+        .route(
+            "/maintenance/calendar.ics",
+            get(routes::maintenance::export_calendar_ics),
+        )
+        .route(
+            "/projects",
+            get(routes::projects::list_projects).post(routes::projects::create_project),
+        )
+        .route(
+            "/projects/{id}",
+            get(routes::projects::get_project)
+                .put(routes::projects::update_project)
+                .delete(routes::projects::delete_project),
+        )
+        .route(
+            "/projects/{id}/tasks",
+            post(routes::projects::create_task),
+        )
+        .route(
+            "/project-tasks/{id}",
+            put(routes::projects::update_task).delete(routes::projects::delete_task),
+        )
+        .route(
+            "/projects/{id}/expenses",
+            post(routes::projects::create_expense),
+        )
+        .route(
+            "/project-expenses/{id}",
+            put(routes::projects::update_expense).delete(routes::projects::delete_expense),
+        )
+        .route(
+            "/project-photos/{id}",
+            axum::routing::delete(routes::projects::delete_photo),
+        )
         .route("/search", get(routes::search::search))
         .route("/backup/export", get(routes::backup::export))
         .route(
@@ -258,6 +315,14 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/floors/{id}/background",
             post(routes::floors::upload_background),
+        )
+        .route(
+            "/maintenance/logs/{id}/photo",
+            post(routes::maintenance::upload_log_photo),
+        )
+        .route(
+            "/projects/{id}/photos",
+            post(routes::projects::upload_photo),
         )
         .layer(middleware::from_fn_with_state(
             state.clone(),

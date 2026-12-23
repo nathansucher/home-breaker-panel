@@ -80,7 +80,7 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
             <div className="text-xs font-semibold mb-1">Export Household Data</div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
-              Download a full <code>.zip</code> archive containing all panels, breakers, floor plans, upgrades, and uploaded images, or export <code>.json</code> only.
+              Download a full <code>.zip</code> archive containing all maintenance tasks, projects, panels, breakers, floor plans, upgrades, and uploaded images, or export <code>.json</code> only.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -138,7 +138,7 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
                   Confirm Full Database Restore
                 </div>
                 <p className="mb-2.5">
-                  Restoring from <strong>{pendingRestoreFile.name}</strong> will permanently replace all existing panels, breakers, floor plans, fixtures, upgrade plans, and uploaded images.
+                  Restoring from <strong>{pendingRestoreFile.name}</strong> will permanently replace all existing maintenance tasks, projects, panels, breakers, floor plans, fixtures, upgrade plans, and uploaded images.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -175,6 +175,12 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
               {result.counts.fixtures} fixtures
               {result.counts.outlet_accessories
                 ? `, ${result.counts.outlet_accessories} outlet accessories`
+                : ''}
+              {result.counts.maintenance_tasks
+                ? `, ${result.counts.maintenance_tasks} maintenance tasks`
+                : ''}
+              {result.counts.projects
+                ? `, ${result.counts.projects} projects`
                 : ''}
               , and {result.counts.uploads_restored} images.
             </div>

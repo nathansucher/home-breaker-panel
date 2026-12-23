@@ -19,6 +19,15 @@ use crate::domain::accessory_catalog::{
     find_catalog_item, outlet_expected_voltage, round_amps, MAX_ACCESSORIES_PER_OUTLET,
     MAX_ACCESSORY_AMPS, MAX_ACCESSORY_QUANTITY, MIN_ACCESSORY_AMPS, VALID_ACCESSORY_CATEGORIES,
 };
+use crate::domain::maintenance_schedule::{
+    validate_enum, validate_iso_date, VALID_ANCHOR_MODES, VALID_INTERVAL_UNITS,
+    VALID_MAINTENANCE_CATEGORIES, VALID_MAINTENANCE_STATUSES, VALID_PRIORITIES,
+    VALID_SCHEDULE_TYPES,
+};
+use crate::models::project::{
+    VALID_EXPENSE_STATUSES, VALID_EXPENSE_TYPES, VALID_PERMIT_STATUSES, VALID_PHOTO_STAGES,
+    VALID_PROJECT_CATEGORIES, VALID_PROJECT_STATUSES,
+};
 use crate::domain::slot_validation::{
     validate_breaker_placement, validate_panel_config, BreakerPlacementInput,
     PanelValidationConfig, SlotClaim,
@@ -219,6 +228,109 @@ pub struct BackupUpgradeFixtureOverride {
     pub target_breaker_id: Option<String>,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupMaintenanceTask {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub category: String,
+    pub priority: String,
+    pub status: String,
+    pub schedule_type: String,
+    pub interval_value: Option<i64>,
+    pub interval_unit: Option<String>,
+    pub anchor_mode: String,
+    pub next_due_date: Option<String>,
+    pub last_completed_at: Option<String>,
+    pub estimated_minutes: Option<i64>,
+    pub estimated_cost_cents: Option<i64>,
+    pub consumables_notes: String,
+    pub floor_id: Option<String>,
+    pub room_id: Option<String>,
+    pub fixture_id: Option<String>,
+    pub panel_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupMaintenanceLog {
+    pub id: String,
+    pub task_id: String,
+    pub completed_at: String,
+    pub performed_by: String,
+    pub actual_cost_cents: Option<i64>,
+    pub duration_minutes: Option<i64>,
+    pub notes: String,
+    pub photo_path: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupProject {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub category: String,
+    pub status: String,
+    pub priority: String,
+    pub budget_cents: Option<i64>,
+    pub target_start_date: Option<String>,
+    pub target_end_date: Option<String>,
+    pub completed_at: Option<String>,
+    pub contractor_name: String,
+    pub contractor_contact: String,
+    pub permit_number: String,
+    pub permit_status: String,
+    pub floor_id: Option<String>,
+    pub room_id: Option<String>,
+    pub panel_upgrade_id: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupProjectTask {
+    pub id: String,
+    pub project_id: String,
+    pub phase: String,
+    pub title: String,
+    pub is_completed: i64,
+    pub due_date: Option<String>,
+    pub completed_at: Option<String>,
+    pub sort_order: i64,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupProjectExpense {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub expense_type: String,
+    pub amount_cents: i64,
+    pub vendor: String,
+    pub incurred_date: Option<String>,
+    pub status: String,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupProjectPhoto {
+    pub id: String,
+    pub project_id: String,
+    pub stage: String,
+    pub caption: String,
+    pub file_path: String,
+    pub taken_at: Option<String>,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupDocument {
     pub schema_version: u32,
@@ -238,6 +350,18 @@ pub struct BackupDocument {
     pub upgrade_circuit_mappings: Vec<BackupUpgradeMapping>,
     #[serde(default)]
     pub upgrade_fixture_overrides: Vec<BackupUpgradeFixtureOverride>,
+    #[serde(default)]
+    pub maintenance_tasks: Vec<BackupMaintenanceTask>,
+    #[serde(default)]
+    pub maintenance_logs: Vec<BackupMaintenanceLog>,
+    #[serde(default)]
+    pub projects: Vec<BackupProject>,
+    #[serde(default)]
+    pub project_tasks: Vec<BackupProjectTask>,
+    #[serde(default)]
+    pub project_expenses: Vec<BackupProjectExpense>,
+    #[serde(default)]
+    pub project_photos: Vec<BackupProjectPhoto>,
 }
 
 #[derive(Debug, Serialize)]
@@ -250,6 +374,9 @@ pub struct BackupCounts {
     pub fixtures: usize,
     pub outlet_accessories: usize,
     pub upgrades: usize,
+    pub maintenance_tasks: usize,
+    pub maintenance_logs: usize,
+    pub projects: usize,
     pub uploads_restored: usize,
 }
 
@@ -329,6 +456,36 @@ pub async fn export(
         )
         .fetch_all(&mut *tx)
         .await?,
+        maintenance_tasks: sqlx::query_as::<_, BackupMaintenanceTask>(
+            "SELECT * FROM maintenance_tasks ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        maintenance_logs: sqlx::query_as::<_, BackupMaintenanceLog>(
+            "SELECT * FROM maintenance_logs ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        projects: sqlx::query_as::<_, BackupProject>(
+            "SELECT * FROM projects ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        project_tasks: sqlx::query_as::<_, BackupProjectTask>(
+            "SELECT * FROM project_tasks ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        project_expenses: sqlx::query_as::<_, BackupProjectExpense>(
+            "SELECT * FROM project_expenses ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        project_photos: sqlx::query_as::<_, BackupProjectPhoto>(
+            "SELECT * FROM project_photos ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
     };
 
     tx.commit().await?;
@@ -365,6 +522,21 @@ pub async fn export(
     for f in &doc.floors {
         if let Some(ref bg) = f.background_image
             && let Ok(safe) = sanitize_filename(bg)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
+        }
+    }
+    for ml in &doc.maintenance_logs {
+        if let Some(ref photo) = ml.photo_path
+            && let Ok(safe) = sanitize_filename(photo)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
+        }
+    }
+    for pp in &doc.project_photos {
+        if let Ok(safe) = sanitize_filename(&pp.file_path)
             && seen.insert(safe.to_string())
         {
             filenames.push(safe.to_string());
@@ -452,6 +624,14 @@ pub async fn import(
             referenced_names.insert(bg.clone());
         }
     }
+    for ml in &doc.maintenance_logs {
+        if let Some(ref photo) = ml.photo_path {
+            referenced_names.insert(photo.clone());
+        }
+    }
+    for pp in &doc.project_photos {
+        referenced_names.insert(pp.file_path.clone());
+    }
     let filtered_uploads: Vec<(String, Vec<u8>)> = upload_files
         .into_iter()
         .filter(|(fname, _)| referenced_names.contains(fname))
@@ -532,6 +712,9 @@ pub async fn import(
             fixtures: doc.fixtures.len(),
             outlet_accessories: doc.outlet_accessories.len(),
             upgrades: doc.panel_upgrades.len(),
+            maintenance_tasks: doc.maintenance_tasks.len(),
+            maintenance_logs: doc.maintenance_logs.len(),
+            projects: doc.projects.len(),
             uploads_restored: filtered_uploads.len(),
         },
     }))
@@ -1151,6 +1334,191 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         }
     }
 
+    // Validate maintenance tasks & logs
+    let mut seen_maint_ids: HashSet<&str> = HashSet::new();
+    for t in &doc.maintenance_tasks {
+        validate_backup_id_no_ctrl(&t.id, "maintenance task ID")?;
+        if !seen_maint_ids.insert(t.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate maintenance task ID '{}' in backup",
+                t.id
+            )));
+        }
+        if t.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Maintenance task '{}' has an empty title",
+                t.id
+            )));
+        }
+        validate_max_len(t.title.trim(), MAX_NAME_LEN, "Maintenance task title")?;
+        validate_max_len(&t.description, MAX_NOTES_LEN, "Maintenance task description")?;
+        validate_max_len(&t.consumables_notes, MAX_NOTES_LEN, "Consumables notes")?;
+        validate_enum(&t.category, VALID_MAINTENANCE_CATEGORIES, "category")?;
+        validate_enum(&t.priority, VALID_PRIORITIES, "priority")?;
+        validate_enum(&t.status, VALID_MAINTENANCE_STATUSES, "status")?;
+        validate_enum(&t.schedule_type, VALID_SCHEDULE_TYPES, "schedule_type")?;
+        validate_enum(&t.anchor_mode, VALID_ANCHOR_MODES, "anchor_mode")?;
+        if t.schedule_type != "one_time" {
+            let Some(val) = t.interval_value else {
+                return Err(AppError::BadRequest(format!(
+                    "Maintenance task '{}' is missing interval_value",
+                    t.id
+                )));
+            };
+            if !(1..=3_650).contains(&val) {
+                return Err(AppError::BadRequest(format!(
+                    "Maintenance task '{}' has invalid interval_value {}",
+                    t.id, val
+                )));
+            }
+            let Some(ref unit) = t.interval_unit else {
+                return Err(AppError::BadRequest(format!(
+                    "Maintenance task '{}' is missing interval_unit",
+                    t.id
+                )));
+            };
+            validate_enum(unit, VALID_INTERVAL_UNITS, "interval_unit")?;
+        }
+        if let Some(ref due) = t.next_due_date
+            && !due.trim().is_empty()
+        {
+            validate_iso_date(due, "next_due_date")?;
+        }
+    }
+    let mut seen_maint_log_ids: HashSet<&str> = HashSet::new();
+    for ml in &doc.maintenance_logs {
+        validate_backup_id_no_ctrl(&ml.id, "maintenance log ID")?;
+        if !seen_maint_log_ids.insert(ml.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate maintenance log ID '{}' in backup",
+                ml.id
+            )));
+        }
+        if !seen_maint_ids.contains(ml.task_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Maintenance log '{}' references missing task '{}'",
+                ml.id, ml.task_id
+            )));
+        }
+        validate_max_len(&ml.performed_by, MAX_NAME_LEN, "performed_by")?;
+        validate_max_len(&ml.notes, MAX_NOTES_LEN, "Maintenance log notes")?;
+        if let Some(ref photo) = ml.photo_path {
+            validate_backup_image_ref(photo, "maintenance photo_path")?;
+        }
+    }
+
+    // Validate projects, tasks, expenses & photos
+    let mut seen_proj_ids: HashSet<&str> = HashSet::new();
+    for pr in &doc.projects {
+        validate_backup_id_no_ctrl(&pr.id, "project ID")?;
+        if !seen_proj_ids.insert(pr.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate project ID '{}' in backup",
+                pr.id
+            )));
+        }
+        if pr.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Project '{}' has an empty title",
+                pr.id
+            )));
+        }
+        validate_max_len(pr.title.trim(), MAX_NAME_LEN, "Project title")?;
+        validate_max_len(&pr.description, MAX_NOTES_LEN, "Project description")?;
+        validate_max_len(&pr.contractor_name, MAX_NAME_LEN, "Contractor name")?;
+        validate_max_len(&pr.contractor_contact, MAX_NAME_LEN, "Contractor contact")?;
+        validate_max_len(&pr.permit_number, MAX_NAME_LEN, "Permit number")?;
+        validate_max_len(&pr.notes, MAX_NOTES_LEN, "Project notes")?;
+        validate_enum(&pr.category, VALID_PROJECT_CATEGORIES, "category")?;
+        validate_enum(&pr.status, VALID_PROJECT_STATUSES, "status")?;
+        validate_enum(&pr.priority, VALID_PRIORITIES, "priority")?;
+        validate_enum(&pr.permit_status, VALID_PERMIT_STATUSES, "permit_status")?;
+        if let Some(ref d) = pr.target_start_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "target_start_date")?;
+        }
+        if let Some(ref d) = pr.target_end_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "target_end_date")?;
+        }
+    }
+    for pt in &doc.project_tasks {
+        validate_backup_id_no_ctrl(&pt.id, "project task ID")?;
+        if !seen_proj_ids.contains(pt.project_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Project task '{}' references missing project '{}'",
+                pt.id, pt.project_id
+            )));
+        }
+        if pt.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Project task '{}' has an empty title",
+                pt.id
+            )));
+        }
+        validate_max_len(pt.title.trim(), MAX_NAME_LEN, "Project task title")?;
+        validate_max_len(&pt.phase, MAX_NAME_LEN, "Phase")?;
+        validate_max_len(&pt.notes, MAX_NOTES_LEN, "Project task notes")?;
+        if let Some(ref d) = pt.due_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "due_date")?;
+        }
+    }
+    for pe in &doc.project_expenses {
+        validate_backup_id_no_ctrl(&pe.id, "project expense ID")?;
+        if !seen_proj_ids.contains(pe.project_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Project expense '{}' references missing project '{}'",
+                pe.id, pe.project_id
+            )));
+        }
+        if pe.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Project expense '{}' has an empty title",
+                pe.id
+            )));
+        }
+        validate_max_len(pe.title.trim(), MAX_NAME_LEN, "Project expense title")?;
+        validate_max_len(&pe.vendor, MAX_NAME_LEN, "Vendor")?;
+        validate_max_len(&pe.notes, MAX_NOTES_LEN, "Project expense notes")?;
+        validate_enum(&pe.expense_type, VALID_EXPENSE_TYPES, "expense_type")?;
+        validate_enum(&pe.status, VALID_EXPENSE_STATUSES, "status")?;
+        if let Some(ref d) = pe.incurred_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "incurred_date")?;
+        }
+    }
+    for pp in &doc.project_photos {
+        validate_backup_id_no_ctrl(&pp.id, "project photo ID")?;
+        if !seen_proj_ids.contains(pp.project_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Project photo '{}' references missing project '{}'",
+                pp.id, pp.project_id
+            )));
+        }
+        validate_enum(&pp.stage, VALID_PHOTO_STAGES, "stage")?;
+        validate_max_len(&pp.caption, MAX_NAME_LEN, "Project photo caption")?;
+        if let Some(ref d) = pp.taken_at
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "taken_at")?;
+        }
+        validate_backup_image_ref(&pp.file_path, "project photo file_path")?;
+    }
+
+    Ok(())
+}
+
+fn validate_backup_id_no_ctrl(id: &str, field: &str) -> Result<(), AppError> {
+    if id.is_empty() || id.chars().any(char::is_control) {
+        return Err(AppError::BadRequest(format!(
+            "Backup contains invalid {field}"
+        )));
+    }
     Ok(())
 }
 
@@ -1169,6 +1537,12 @@ async fn apply_backup_inside_tx(
 ) -> Result<(), AppError> {
     // Delete domain tables in reverse dependency order (keep auth_user and auth_sessions)
     for stmt in [
+        "DELETE FROM project_photos",
+        "DELETE FROM project_expenses",
+        "DELETE FROM project_tasks",
+        "DELETE FROM projects",
+        "DELETE FROM maintenance_logs",
+        "DELETE FROM maintenance_tasks",
         "DELETE FROM upgrade_fixture_overrides",
         "DELETE FROM upgrade_circuit_mappings",
         "DELETE FROM panel_upgrades",
@@ -1496,6 +1870,181 @@ async fn apply_backup_inside_tx(
         .execute(&mut *conn)
         .await
         .map_err(|e| map_backup_db_err("Fixture override row", e))?;
+    }
+
+    // 6. Maintenance tasks & logs
+    for t in &doc.maintenance_tasks {
+        sqlx::query(
+            r#"
+            INSERT INTO maintenance_tasks (
+                id, title, description, category, priority, status,
+                schedule_type, interval_value, interval_unit, anchor_mode,
+                next_due_date, last_completed_at, estimated_minutes,
+                estimated_cost_cents, consumables_notes, floor_id, room_id,
+                fixture_id, panel_id, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&t.id)
+        .bind(&t.title)
+        .bind(&t.description)
+        .bind(&t.category)
+        .bind(&t.priority)
+        .bind(&t.status)
+        .bind(&t.schedule_type)
+        .bind(t.interval_value)
+        .bind(&t.interval_unit)
+        .bind(&t.anchor_mode)
+        .bind(&t.next_due_date)
+        .bind(&t.last_completed_at)
+        .bind(t.estimated_minutes)
+        .bind(t.estimated_cost_cents)
+        .bind(&t.consumables_notes)
+        .bind(&t.floor_id)
+        .bind(&t.room_id)
+        .bind(&t.fixture_id)
+        .bind(&t.panel_id)
+        .bind(&t.created_at)
+        .bind(&t.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Maintenance task row", e))?;
+    }
+
+    for ml in &doc.maintenance_logs {
+        sqlx::query(
+            r#"
+            INSERT INTO maintenance_logs (
+                id, task_id, completed_at, performed_by, actual_cost_cents,
+                duration_minutes, notes, photo_path, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&ml.id)
+        .bind(&ml.task_id)
+        .bind(&ml.completed_at)
+        .bind(&ml.performed_by)
+        .bind(ml.actual_cost_cents)
+        .bind(ml.duration_minutes)
+        .bind(&ml.notes)
+        .bind(&ml.photo_path)
+        .bind(&ml.created_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Maintenance log row", e))?;
+    }
+
+    // 7. Projects, tasks, expenses & photos
+    for pr in &doc.projects {
+        sqlx::query(
+            r#"
+            INSERT INTO projects (
+                id, title, description, category, status, priority,
+                budget_cents, target_start_date, target_end_date, completed_at,
+                contractor_name, contractor_contact, permit_number, permit_status,
+                floor_id, room_id, panel_upgrade_id, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&pr.id)
+        .bind(&pr.title)
+        .bind(&pr.description)
+        .bind(&pr.category)
+        .bind(&pr.status)
+        .bind(&pr.priority)
+        .bind(pr.budget_cents)
+        .bind(&pr.target_start_date)
+        .bind(&pr.target_end_date)
+        .bind(&pr.completed_at)
+        .bind(&pr.contractor_name)
+        .bind(&pr.contractor_contact)
+        .bind(&pr.permit_number)
+        .bind(&pr.permit_status)
+        .bind(&pr.floor_id)
+        .bind(&pr.room_id)
+        .bind(&pr.panel_upgrade_id)
+        .bind(&pr.notes)
+        .bind(&pr.created_at)
+        .bind(&pr.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Project row", e))?;
+    }
+
+    for pt in &doc.project_tasks {
+        sqlx::query(
+            r#"
+            INSERT INTO project_tasks (
+                id, project_id, phase, title, is_completed, due_date,
+                completed_at, sort_order, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&pt.id)
+        .bind(&pt.project_id)
+        .bind(&pt.phase)
+        .bind(&pt.title)
+        .bind(pt.is_completed)
+        .bind(&pt.due_date)
+        .bind(&pt.completed_at)
+        .bind(pt.sort_order)
+        .bind(&pt.notes)
+        .bind(&pt.created_at)
+        .bind(&pt.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Project task row", e))?;
+    }
+
+    for pe in &doc.project_expenses {
+        sqlx::query(
+            r#"
+            INSERT INTO project_expenses (
+                id, project_id, title, expense_type, amount_cents, vendor,
+                incurred_date, status, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&pe.id)
+        .bind(&pe.project_id)
+        .bind(&pe.title)
+        .bind(&pe.expense_type)
+        .bind(pe.amount_cents)
+        .bind(&pe.vendor)
+        .bind(&pe.incurred_date)
+        .bind(&pe.status)
+        .bind(&pe.notes)
+        .bind(&pe.created_at)
+        .bind(&pe.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Project expense row", e))?;
+    }
+
+    for pp in &doc.project_photos {
+        sqlx::query(
+            r#"
+            INSERT INTO project_photos (
+                id, project_id, stage, caption, file_path, taken_at, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&pp.id)
+        .bind(&pp.project_id)
+        .bind(&pp.stage)
+        .bind(&pp.caption)
+        .bind(&pp.file_path)
+        .bind(&pp.taken_at)
+        .bind(&pp.created_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Project photo row", e))?;
     }
 
     Ok(())

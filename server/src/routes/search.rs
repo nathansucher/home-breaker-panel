@@ -98,6 +98,27 @@ pub struct SearchFixtureHit {
     pub fixture_type: String,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchMaintenanceHit {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub status: String,
+    pub next_due_date: Option<String>,
+    pub room_name: Option<String>,
+    pub panel_name: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchProjectHit {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub status: String,
+    pub priority: String,
+    pub room_name: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct SearchResponse {
     pub panels: Vec<SearchPanelHit>,
@@ -105,6 +126,8 @@ pub struct SearchResponse {
     pub accessories: Vec<SearchAccessoryHit>,
     pub rooms: Vec<SearchRoomHit>,
     pub fixtures: Vec<SearchFixtureHit>,
+    pub maintenance_tasks: Vec<SearchMaintenanceHit>,
+    pub projects: Vec<SearchProjectHit>,
 }
 
 #[derive(Debug, FromRow)]
@@ -127,6 +150,8 @@ pub async fn search(
             accessories: Vec::new(),
             rooms: Vec::new(),
             fixtures: Vec::new(),
+            maintenance_tasks: Vec::new(),
+            projects: Vec::new(),
         }));
     }
     if trimmed.len() > 200 {
@@ -334,11 +359,58 @@ pub async fn search(
         })
         .collect();
 
+    let maintenance_tasks = sqlx::query_as::<_, SearchMaintenanceHit>(
+        r#"
+        SELECT t.id, t.title, t.category, t.status, t.next_due_date,
+               r.name AS room_name, p.name AS panel_name
+        FROM maintenance_tasks t
+        LEFT JOIN rooms r ON r.id = t.room_id
+        LEFT JOIN panels p ON p.id = t.panel_id
+        WHERE LOWER(t.title) LIKE ? ESCAPE '\'
+           OR LOWER(t.description) LIKE ? ESCAPE '\'
+           OR LOWER(t.consumables_notes) LIKE ? ESCAPE '\'
+           OR LOWER(t.category) LIKE ? ESCAPE '\'
+        ORDER BY CASE WHEN t.next_due_date IS NULL THEN 1 ELSE 0 END ASC, t.next_due_date ASC, t.title ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let projects = sqlx::query_as::<_, SearchProjectHit>(
+        r#"
+        SELECT pr.id, pr.title, pr.category, pr.status, pr.priority,
+               r.name AS room_name
+        FROM projects pr
+        LEFT JOIN rooms r ON r.id = pr.room_id
+        WHERE LOWER(pr.title) LIKE ? ESCAPE '\'
+           OR LOWER(pr.description) LIKE ? ESCAPE '\'
+           OR LOWER(pr.contractor_name) LIKE ? ESCAPE '\'
+           OR LOWER(pr.notes) LIKE ? ESCAPE '\'
+           OR LOWER(pr.category) LIKE ? ESCAPE '\'
+        ORDER BY pr.updated_at DESC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
     Ok(Json(SearchResponse {
         panels,
         breakers,
         accessories,
         rooms,
         fixtures,
+        maintenance_tasks,
+        projects,
     }))
 }

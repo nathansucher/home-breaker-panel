@@ -55,7 +55,7 @@ export function SetupScreen({ onSuccess }: SetupScreenProps) {
             <Zap className="h-6 w-6" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">Home Breaker Panel</h1>
+            <h1 className="text-xl font-semibold tracking-tight">Home Ops</h1>
             <p className="text-xs text-slate-400">Initial Local Account Setup</p>
           </div>
         </div>

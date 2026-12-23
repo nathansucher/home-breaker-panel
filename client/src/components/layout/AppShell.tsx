@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeftRight,
+  CalendarCheck2,
   Cpu,
+  Hammer,
+  Home,
   KeyRound,
   Layers,
+  LayoutDashboard,
   LogOut,
   Moon,
   Route,
@@ -14,7 +18,10 @@ import {
 } from 'lucide-react';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import { FloorsView } from '../floorplan/FloorsView';
+import { MaintenanceView } from '../maintenance/MaintenanceView';
+import { OverviewView } from '../overview/OverviewView';
 import { PanelsView } from '../panel/PanelsView';
+import { ProjectsView } from '../projects/ProjectsView';
 import { BackupModal } from '../settings/BackupModal';
 import { SplitTraceView } from '../trace/SplitTraceView';
 import { UpgradePlanner } from '../upgrades/UpgradePlanner';
@@ -23,7 +30,8 @@ import { SearchPalette } from './SearchPalette';
 import { logout } from '../../api/auth';
 import { getInitialDarkMode, saveTheme } from '../../utils/theme';
 
-type TabKey = 'panels' | 'floors' | 'trace' | 'upgrades';
+type SectionKey = 'overview' | 'maintenance' | 'projects' | 'electrical';
+type ElectricalTabKey = 'panels' | 'floors' | 'trace' | 'upgrades';
 
 interface AppShellProps {
   username: string;
@@ -32,8 +40,10 @@ interface AppShellProps {
 }
 
 export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
-  const [activeTab, setActiveTab] = useState<TabKey>('panels');
+  const [activeSection, setActiveSection] = useState<SectionKey>('overview');
+  const [electricalTab, setElectricalTab] = useState<ElectricalTabKey>('panels');
   const jumpSeqRef = useRef(0);
+
   const [panelJump, setPanelJump] = useState<{
     panelId: string;
     breakerId: string | null;
@@ -46,6 +56,14 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     roomId?: string | null;
     nonce: number;
   } | null>(null);
+  const [maintenanceJump, setMaintenanceJump] = useState<{
+    taskId: string;
+    nonce: number;
+  } | null>(null);
+  const [projectJump, setProjectJump] = useState<{
+    projectId: string;
+    nonce: number;
+  } | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   const handlePanelJumpConsumed = useCallback((nonce: number) => {
@@ -56,12 +74,74 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     setFloorJump((prev) => (prev && prev.nonce === nonce ? null : prev));
   }, []);
 
-  function handleSelectTab(tab: TabKey) {
-    if (tab !== activeTab) {
+  const handleMaintenanceJumpConsumed = useCallback((nonce: number) => {
+    setMaintenanceJump((prev) => (prev && prev.nonce === nonce ? null : prev));
+  }, []);
+
+  const handleProjectJumpConsumed = useCallback((nonce: number) => {
+    setProjectJump((prev) => (prev && prev.nonce === nonce ? null : prev));
+  }, []);
+
+  function handleSelectSection(section: SectionKey) {
+    if (section !== activeSection) {
+      setPanelJump(null);
+      setFloorJump(null);
+      setMaintenanceJump(null);
+      setProjectJump(null);
+    }
+    setActiveSection(section);
+  }
+
+  function handleSelectElectricalTab(tab: ElectricalTabKey) {
+    if (tab !== electricalTab) {
       setPanelJump(null);
       setFloorJump(null);
     }
-    setActiveTab(tab);
+    setElectricalTab(tab);
+  }
+
+  function openPanel(
+    panelId: string,
+    breakerId: string | null = null,
+    accessoryId: string | null = null
+  ) {
+    setPanelJump({
+      panelId,
+      breakerId,
+      accessoryId,
+      nonce: ++jumpSeqRef.current,
+    });
+    setActiveSection('electrical');
+    setElectricalTab('panels');
+  }
+
+  function openFloor(
+    floorId: string,
+    fixtureId: string | null = null,
+    roomId: string | null = null
+  ) {
+    setFloorJump({
+      floorId,
+      fixtureId,
+      roomId,
+      nonce: ++jumpSeqRef.current,
+    });
+    setActiveSection('electrical');
+    setElectricalTab('floors');
+  }
+
+  function openMaintenance(taskId: string | null = null) {
+    if (taskId) {
+      setMaintenanceJump({ taskId, nonce: ++jumpSeqRef.current });
+    }
+    setActiveSection('maintenance');
+  }
+
+  function openProject(projectId: string | null = null) {
+    if (projectId) {
+      setProjectJump({ projectId, nonce: ++jumpSeqRef.current });
+    }
+    setActiveSection('projects');
   }
 
   const [darkMode, setDarkMode] = useState<boolean>(() => getInitialDarkMode());
@@ -98,12 +178,21 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     }
   }
 
-  const navItems: { key: TabKey; label: string; icon: typeof Cpu }[] = [
+  const sectionItems: { key: SectionKey; label: string; icon: typeof Home }[] = [
+    { key: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { key: 'maintenance', label: 'Maintenance', icon: CalendarCheck2 },
+    { key: 'projects', label: 'Projects', icon: Hammer },
+    { key: 'electrical', label: 'Electrical', icon: Zap },
+  ];
+
+  const electricalItems: { key: ElectricalTabKey; label: string; icon: typeof Cpu }[] = [
     { key: 'panels', label: 'Panels', icon: Cpu },
     { key: 'floors', label: 'Floors', icon: Layers },
     { key: 'trace', label: 'Trace', icon: Route },
     { key: 'upgrades', label: 'Upgrades', icon: ArrowLeftRight },
   ];
+
+  const isWideTrace = activeSection === 'electrical' && electricalTab === 'trace';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 pb-20 md:pb-0">
@@ -111,11 +200,11 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/30 dark:text-amber-400">
-              <Zap className="h-4 w-4" />
+              <Home className="h-4 w-4" />
             </div>
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="whitespace-nowrap text-sm sm:text-base font-semibold tracking-tight">
-                Home Breaker Panel
+                Home Ops
               </span>
               {version && (
                 <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
@@ -127,14 +216,14 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
           </div>
 
           <nav className="hidden md:flex items-center gap-1">
-            {navItems.map((item) => {
+            {sectionItems.map((item) => {
               const Icon = item.icon;
-              const active = activeTab === item.key;
+              const active = activeSection === item.key;
               return (
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => handleSelectTab(item.key)}
+                  onClick={() => handleSelectSection(item.key)}
                   className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     active
                       ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
@@ -204,14 +293,74 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             </button>
           </div>
         </div>
+
+        {activeSection === 'electrical' && (
+          <div className="border-t border-slate-200/80 bg-slate-50/90 dark:border-slate-800/80 dark:bg-slate-950/60">
+            <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-3 py-1.5 sm:px-4">
+              {electricalItems.map((item) => {
+                const Icon = item.icon;
+                const active = electricalTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleSelectElectricalTab(item.key)}
+                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      active
+                        ? 'bg-white text-amber-700 shadow-xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-amber-400 dark:ring-slate-700'
+                        : 'text-slate-600 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </header>
 
-      <main
-        className={`mx-auto px-4 py-6 ${
-          activeTab === 'trace' ? 'max-w-[1680px]' : 'max-w-7xl'
-        }`}
-      >
-        {activeTab === 'panels' && (
+      <main className={`mx-auto px-4 py-6 ${isWideTrace ? 'max-w-[1680px]' : 'max-w-7xl'}`}>
+        {activeSection === 'overview' && (
+          <OverviewView
+            key={`overview-${refreshNonce}`}
+            onOpenMaintenance={openMaintenance}
+            onOpenProject={openProject}
+            onOpenPanel={(panelId, accessoryId = null) => openPanel(panelId, null, accessoryId)}
+            onOpenElectrical={() => {
+              setActiveSection('electrical');
+              setElectricalTab('panels');
+            }}
+          />
+        )}
+
+        {activeSection === 'maintenance' && (
+          <MaintenanceView
+            key={`maintenance-${refreshNonce}`}
+            initialTaskId={maintenanceJump?.taskId ?? null}
+            jumpNonce={maintenanceJump?.nonce ?? null}
+            onJumpConsumed={handleMaintenanceJumpConsumed}
+            onOpenPanel={(panelId) => openPanel(panelId, null, null)}
+            onOpenFloor={(floorId, roomId = null) => openFloor(floorId, null, roomId)}
+          />
+        )}
+
+        {activeSection === 'projects' && (
+          <ProjectsView
+            key={`projects-${refreshNonce}`}
+            initialProjectId={projectJump?.projectId ?? null}
+            jumpNonce={projectJump?.nonce ?? null}
+            onJumpConsumed={handleProjectJumpConsumed}
+            onOpenFloor={(floorId, roomId = null) => openFloor(floorId, null, roomId)}
+            onOpenUpgrades={() => {
+              setActiveSection('electrical');
+              setElectricalTab('upgrades');
+            }}
+          />
+        )}
+
+        {activeSection === 'electrical' && electricalTab === 'panels' && (
           <PanelsView
             key={`panels-${refreshNonce}`}
             initialPanelId={panelJump?.panelId ?? null}
@@ -222,7 +371,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
           />
         )}
 
-        {activeTab === 'floors' && (
+        {activeSection === 'electrical' && electricalTab === 'floors' && (
           <FloorsView
             key={`floors-${refreshNonce}`}
             initialFloorId={floorJump?.floorId ?? null}
@@ -230,19 +379,11 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             initialSelectedRoomId={floorJump?.roomId ?? null}
             jumpNonce={floorJump?.nonce ?? null}
             onJumpConsumed={handleFloorJumpConsumed}
-            onOpenPanel={(panelId, breakerId = null) => {
-              setPanelJump({
-                panelId,
-                breakerId,
-                accessoryId: null,
-                nonce: ++jumpSeqRef.current,
-              });
-              setActiveTab('panels');
-            }}
+            onOpenPanel={(panelId, breakerId = null) => openPanel(panelId, breakerId, null)}
           />
         )}
 
-        {activeTab === 'trace' && (
+        {activeSection === 'electrical' && electricalTab === 'trace' && (
           <SplitTraceView
             key={`trace-${refreshNonce}`}
             initialPanelId={panelJump?.panelId ?? null}
@@ -256,22 +397,20 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
           />
         )}
 
-        {activeTab === 'upgrades' && (
-          <UpgradePlanner
-            onMutatedLiveData={() => setRefreshNonce((n) => n + 1)}
-          />
+        {activeSection === 'electrical' && electricalTab === 'upgrades' && (
+          <UpgradePlanner onMutatedLiveData={() => setRefreshNonce((n) => n + 1)} />
         )}
       </main>
 
       <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-slate-900/95">
-        {navItems.map((item) => {
+        {sectionItems.map((item) => {
           const Icon = item.icon;
-          const active = activeTab === item.key;
+          const active = activeSection === item.key;
           return (
             <button
               key={item.key}
               type="button"
-              onClick={() => handleSelectTab(item.key)}
+              onClick={() => handleSelectSection(item.key)}
               className={`flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium ${
                 active ? 'text-amber-700 dark:text-amber-400' : 'text-slate-600 dark:text-slate-400'
               }`}
@@ -293,24 +432,10 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
 
       {showSearch && (
         <SearchPalette
-          onSelectPanel={(panelId, breakerId = null, accessoryId = null) => {
-            setPanelJump({
-              panelId,
-              breakerId,
-              accessoryId,
-              nonce: ++jumpSeqRef.current,
-            });
-            setActiveTab('panels');
-          }}
-          onSelectFloor={(floorId, fixtureId = null, roomId = null) => {
-            setFloorJump({
-              floorId,
-              fixtureId,
-              roomId,
-              nonce: ++jumpSeqRef.current,
-            });
-            setActiveTab('floors');
-          }}
+          onSelectPanel={openPanel}
+          onSelectFloor={openFloor}
+          onSelectMaintenance={(taskId) => openMaintenance(taskId)}
+          onSelectProject={(projectId) => openProject(projectId)}
           onClose={() => setShowSearch(false)}
         />
       )}
