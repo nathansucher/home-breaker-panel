@@ -1,9 +1,11 @@
 import { FormEvent, useEffect, useId, useState } from 'react';
 import { X } from 'lucide-react';
-import { listFloors, getFloor } from '../../api/floors';
+import { listAssets } from '../../api/assets';
+import { getFloor, listFloors } from '../../api/floors';
 import { listPanels } from '../../api/panels';
 import { createMaintenanceTask, updateMaintenanceTask } from '../../api/maintenance';
 import { ApiError } from '../../api/client';
+import { Asset } from '../../types/asset';
 import { Fixture, FloorSummary, Room } from '../../types/floor';
 import { PanelSummary } from '../../types/panel';
 import {
@@ -53,19 +55,22 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
   const [roomId, setRoomId] = useState(task?.room_id ?? '');
   const [fixtureId, setFixtureId] = useState(task?.fixture_id ?? '');
   const [panelId, setPanelId] = useState(task?.panel_id ?? '');
+  const [assetId, setAssetId] = useState(task?.asset_id ?? '');
 
   const [floors, setFloors] = useState<FloorSummary[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [panels, setPanels] = useState<PanelSummary[]>([]);
+  const [assets, setAssets] = useState<Asset[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void Promise.all([listFloors(), listPanels()])
-      .then(([fl, pn]) => {
+    void Promise.all([listFloors(), listPanels(), listAssets()])
+      .then(([fl, pn, as]) => {
         setFloors(fl);
         setPanels(pn.filter((p) => p.status === 'active'));
+        setAssets(as);
       })
       .catch(() => {
         // Optional links stay empty if lookup fails.
@@ -145,6 +150,7 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
       room_id: roomId || null,
       fixture_id: fixtureId || null,
       panel_id: panelId || null,
+      asset_id: assetId || null,
     };
 
     try {
@@ -407,6 +413,23 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
               {panels.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+              Linked Asset / Appliance (optional)
+            </label>
+            <select
+              value={assetId}
+              onChange={(e) => setAssetId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">None</option>
+              {assets.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
                 </option>
               ))}
             </select>

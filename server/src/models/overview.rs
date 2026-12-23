@@ -1,6 +1,7 @@
 use serde::Serialize;
 use sqlx::FromRow;
 
+use crate::models::asset::AssetDto;
 use crate::models::maintenance::MaintenanceTaskDto;
 use crate::models::project::ProjectSummaryDto;
 
@@ -40,9 +41,17 @@ pub struct OverviewElectricalDto {
 }
 
 #[derive(Debug, Serialize)]
+pub struct OverviewAssetsDto {
+    pub active_count: i64,
+    pub needs_repair_count: i64,
+    pub expiring_warranties: Vec<AssetDto>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct OverviewResponseDto {
     pub today: String,
     pub maintenance: OverviewMaintenanceDto,
     pub projects: OverviewProjectsDto,
+    pub assets: OverviewAssetsDto,
     pub electrical: OverviewElectricalDto,
 }

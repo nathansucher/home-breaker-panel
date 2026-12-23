@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Box,
   Calendar,
   CheckCircle2,
   Clock,
@@ -43,6 +44,7 @@ interface MaintenanceViewProps {
   onJumpConsumed?: (nonce: number) => void;
   onOpenPanel?: (panelId: string) => void;
   onOpenFloor?: (floorId: string, roomId?: string | null) => void;
+  onOpenAsset?: (assetId: string) => void;
 }
 
 const CATEGORIES = Object.keys(MAINTENANCE_CATEGORY_LABELS) as MaintenanceCategory[];
@@ -53,6 +55,7 @@ export function MaintenanceView({
   onJumpConsumed,
   onOpenPanel,
   onOpenFloor,
+  onOpenAsset,
 }: MaintenanceViewProps) {
   const [tasks, setTasks] = useState<MaintenanceTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -461,8 +464,18 @@ export function MaintenanceView({
                 </div>
               </div>
 
-              {(selectedTask.floor_id || selectedTask.panel_id) && (
+              {(selectedTask.floor_id || selectedTask.panel_id || selectedTask.asset_id) && (
                 <div className="flex flex-wrap gap-2">
+                  {selectedTask.asset_id && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAsset?.(selectedTask.asset_id!)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      <Box className="h-3 w-3 text-sky-500" />
+                      {selectedTask.asset_name ?? 'View Asset'}
+                    </button>
+                  )}
                   {selectedTask.floor_id && (
                     <button
                       type="button"

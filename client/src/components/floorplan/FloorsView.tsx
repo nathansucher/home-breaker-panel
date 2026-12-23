@@ -38,6 +38,8 @@ import {
   formatAmps,
   isOutletFixtureType,
 } from '../../types/floor';
+import { listRoomSpecs } from '../../api/assets';
+import { RoomSpec } from '../../types/asset';
 import { getUpstreamGfciChain, polygonBounds } from '../../utils/floorGeometry';
 import { FixtureEditorModal } from './FixtureEditorModal';
 import {
@@ -56,6 +58,7 @@ interface FloorsViewProps {
   jumpNonce?: number | null;
   onJumpConsumed?: (nonce: number) => void;
   onOpenPanel?: (panelId: string, breakerId?: string | null) => void;
+  onOpenRoomSpecs?: (roomId: string) => void;
 }
 
 export function FloorsView({
@@ -65,6 +68,7 @@ export function FloorsView({
   jumpNonce = null,
   onJumpConsumed,
   onOpenPanel,
+  onOpenRoomSpecs,
 }: FloorsViewProps) {
   const [floors, setFloors] = useState<FloorSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialFloorId);
@@ -89,6 +93,25 @@ export function FloorsView({
   const [selectedFixtureId, setSelectedFixtureId] = useState<string | null>(
     initialSelectedFixtureId
   );
+  const [selectedRoomSpecs, setSelectedRoomSpecs] = useState<RoomSpec[]>([]);
+
+  useEffect(() => {
+    if (!selectedRoomId) {
+      setSelectedRoomSpecs([]);
+      return;
+    }
+    let cancelled = false;
+    listRoomSpecs({ room_id: selectedRoomId })
+      .then((specs) => {
+        if (!cancelled) setSelectedRoomSpecs(specs);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedRoomSpecs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRoomId]);
 
   const [showFloorModal, setShowFloorModal] = useState<'create' | 'edit' | null>(null);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
@@ -705,14 +728,40 @@ export function FloorsView({
                   fixtures
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setEditingRoom(selectedRoom)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit Room
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedRoomSpecs.slice(0, 3).map((spec) => (
+                  <span
+                    key={spec.id}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    {spec.color_hex && (
+                      <span
+                        className="h-3 w-3 rounded-sm border border-black/15"
+                        style={{ backgroundColor: spec.color_hex }}
+                      />
+                    )}
+                    <span className="font-medium">{spec.label}</span>
+                  </span>
+                ))}
+                {onOpenRoomSpecs && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRoomSpecs(selectedRoom.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                  >
+                    <Palette className="h-3.5 w-3.5 text-violet-500" />
+                    Specs{selectedRoomSpecs.length > 0 ? ` (${selectedRoomSpecs.length})` : ''}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setEditingRoom(selectedRoom)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Room
+                </button>
+              </div>
             </div>
           )}
 

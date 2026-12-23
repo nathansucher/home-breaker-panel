@@ -182,7 +182,10 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
               {result.counts.projects
                 ? `, ${result.counts.projects} projects`
                 : ''}
-              , and {result.counts.uploads_restored} images.
+              {result.counts.assets ? `, ${result.counts.assets} assets` : ''}
+              {result.counts.documents ? `, ${result.counts.documents} documents` : ''}
+              {result.counts.vendors ? `, ${result.counts.vendors} vendors` : ''}
+              , and {result.counts.uploads_restored} images/files.
             </div>
           )}
         </div>

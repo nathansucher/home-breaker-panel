@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Box,
   CalendarCheck2,
   CheckCircle2,
   Cpu,
@@ -19,6 +20,7 @@ import { CompleteTaskModal } from '../maintenance/CompleteTaskModal';
 interface OverviewViewProps {
   onOpenMaintenance: (taskId?: string | null) => void;
   onOpenProject: (projectId?: string | null) => void;
+  onOpenAsset: (assetId?: string | null) => void;
   onOpenPanel: (panelId: string, accessoryId?: string | null) => void;
   onOpenElectrical: () => void;
 }
@@ -26,6 +28,7 @@ interface OverviewViewProps {
 export function OverviewView({
   onOpenMaintenance,
   onOpenProject,
+  onOpenAsset,
   onOpenPanel,
   onOpenElectrical,
 }: OverviewViewProps) {
@@ -291,6 +294,30 @@ export function OverviewView({
           )}
         </section>
       </div>
+
+      {data.assets?.expiring_warranties?.length > 0 && (
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-300">
+            <Box className="h-4 w-4" />
+            Warranties Expiring Within 60 Days
+          </h2>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {data.assets.expiring_warranties.map((asset) => (
+              <button
+                key={asset.id}
+                type="button"
+                onClick={() => onOpenAsset(asset.id)}
+                className="flex items-center justify-between rounded-xl border border-amber-500/20 bg-white px-3 py-2 text-left text-xs hover:border-amber-500/50 dark:bg-slate-900"
+              >
+                <span className="truncate font-semibold">{asset.name}</span>
+                <span className="shrink-0 font-mono text-[11px] text-amber-700 dark:text-amber-300">
+                  {asset.warranty_expires_date}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {data.electrical.replace_accessories.length > 0 && (
         <section className="rounded-2xl border border-red-500/30 bg-red-500/5 p-4">

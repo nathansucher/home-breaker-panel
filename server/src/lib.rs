@@ -262,6 +262,45 @@ pub fn build_router(state: AppState) -> Router {
             "/project-photos/{id}",
             axum::routing::delete(routes::projects::delete_photo),
         )
+        .route(
+            "/assets",
+            get(routes::assets::list_assets).post(routes::assets::create_asset),
+        )
+        .route(
+            "/assets/{id}",
+            get(routes::assets::get_asset)
+                .put(routes::assets::update_asset)
+                .delete(routes::assets::delete_asset),
+        )
+        .route(
+            "/assets/{id}/photo",
+            axum::routing::delete(routes::assets::delete_photo),
+        )
+        .route(
+            "/room-specs",
+            get(routes::assets::list_room_specs).post(routes::assets::create_room_spec),
+        )
+        .route(
+            "/room-specs/{id}",
+            put(routes::assets::update_room_spec).delete(routes::assets::delete_room_spec),
+        )
+        .route(
+            "/vendors",
+            get(routes::vendors::list_vendors).post(routes::vendors::create_vendor),
+        )
+        .route(
+            "/vendors/{id}",
+            put(routes::vendors::update_vendor).delete(routes::vendors::delete_vendor),
+        )
+        .route("/documents", get(routes::documents::list_documents))
+        .route(
+            "/documents/{id}",
+            put(routes::documents::update_document).delete(routes::documents::delete_document),
+        )
+        .route(
+            "/documents/{id}/download",
+            get(routes::documents::download_document),
+        )
         .route("/search", get(routes::search::search))
         .route("/backup/export", get(routes::backup::export))
         .route(
@@ -324,6 +363,11 @@ pub fn build_router(state: AppState) -> Router {
             "/projects/{id}/photos",
             post(routes::projects::upload_photo),
         )
+        .route(
+            "/assets/{id}/photo",
+            post(routes::assets::upload_photo),
+        )
+        .route("/documents", post(routes::documents::upload_document))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             require_auth_middleware,

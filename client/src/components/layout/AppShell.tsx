@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeftRight,
+  Box,
   CalendarCheck2,
   Cpu,
+  FileText,
   Hammer,
   Home,
   KeyRound,
@@ -11,11 +13,17 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
+  Palette,
   Route,
   Search,
   Sun,
+  Users,
   Zap,
 } from 'lucide-react';
+import { AssetsView } from '../assets/AssetsView';
+import { DocumentsView } from '../assets/DocumentsView';
+import { RoomSpecsView } from '../assets/RoomSpecsView';
+import { VendorsView } from '../assets/VendorsView';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import { FloorsView } from '../floorplan/FloorsView';
 import { MaintenanceView } from '../maintenance/MaintenanceView';
@@ -30,7 +38,8 @@ import { SearchPalette } from './SearchPalette';
 import { logout } from '../../api/auth';
 import { getInitialDarkMode, saveTheme } from '../../utils/theme';
 
-type SectionKey = 'overview' | 'maintenance' | 'projects' | 'electrical';
+type SectionKey = 'overview' | 'maintenance' | 'projects' | 'assets' | 'electrical';
+type AssetTabKey = 'assets' | 'specs' | 'documents' | 'vendors';
 type ElectricalTabKey = 'panels' | 'floors' | 'trace' | 'upgrades';
 
 interface AppShellProps {
@@ -41,6 +50,7 @@ interface AppShellProps {
 
 export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   const [activeSection, setActiveSection] = useState<SectionKey>('overview');
+  const [assetTab, setAssetTab] = useState<AssetTabKey>('assets');
   const [electricalTab, setElectricalTab] = useState<ElectricalTabKey>('panels');
   const jumpSeqRef = useRef(0);
 
@@ -64,6 +74,14 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     projectId: string;
     nonce: number;
   } | null>(null);
+  const [assetJump, setAssetJump] = useState<{
+    assetId: string;
+    nonce: number;
+  } | null>(null);
+  const [specRoomJump, setSpecRoomJump] = useState<{
+    roomId: string | null;
+    nonce: number;
+  } | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   const handlePanelJumpConsumed = useCallback((nonce: number) => {
@@ -82,14 +100,28 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     setProjectJump((prev) => (prev && prev.nonce === nonce ? null : prev));
   }, []);
 
+  const handleAssetJumpConsumed = useCallback((nonce: number) => {
+    setAssetJump((prev) => (prev && prev.nonce === nonce ? null : prev));
+  }, []);
+
   function handleSelectSection(section: SectionKey) {
     if (section !== activeSection) {
       setPanelJump(null);
       setFloorJump(null);
       setMaintenanceJump(null);
       setProjectJump(null);
+      setAssetJump(null);
+      setSpecRoomJump(null);
     }
     setActiveSection(section);
+  }
+
+  function handleSelectAssetTab(tab: AssetTabKey) {
+    if (tab !== assetTab) {
+      setAssetJump(null);
+      setSpecRoomJump(null);
+    }
+    setAssetTab(tab);
   }
 
   function handleSelectElectricalTab(tab: ElectricalTabKey) {
@@ -144,6 +176,20 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     setActiveSection('projects');
   }
 
+  function openAsset(assetId: string | null = null) {
+    if (assetId) {
+      setAssetJump({ assetId, nonce: ++jumpSeqRef.current });
+    }
+    setActiveSection('assets');
+    setAssetTab('assets');
+  }
+
+  function openRoomSpecs(roomId: string | null = null) {
+    setSpecRoomJump({ roomId, nonce: ++jumpSeqRef.current });
+    setActiveSection('assets');
+    setAssetTab('specs');
+  }
+
   const [darkMode, setDarkMode] = useState<boolean>(() => getInitialDarkMode());
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -182,7 +228,15 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     { key: 'overview', label: 'Overview', icon: LayoutDashboard },
     { key: 'maintenance', label: 'Maintenance', icon: CalendarCheck2 },
     { key: 'projects', label: 'Projects', icon: Hammer },
+    { key: 'assets', label: 'Assets', icon: Box },
     { key: 'electrical', label: 'Electrical', icon: Zap },
+  ];
+
+  const assetItems: { key: AssetTabKey; label: string; icon: typeof Box }[] = [
+    { key: 'assets', label: 'Appliances & Assets', icon: Box },
+    { key: 'specs', label: 'Room Specs', icon: Palette },
+    { key: 'documents', label: 'Documents', icon: FileText },
+    { key: 'vendors', label: 'Vendors', icon: Users },
   ];
 
   const electricalItems: { key: ElectricalTabKey; label: string; icon: typeof Cpu }[] = [
@@ -294,6 +348,32 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
           </div>
         </div>
 
+        {activeSection === 'assets' && (
+          <div className="border-t border-slate-200/80 bg-slate-50/90 dark:border-slate-800/80 dark:bg-slate-950/60">
+            <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-3 py-1.5 sm:px-4">
+              {assetItems.map((item) => {
+                const Icon = item.icon;
+                const active = assetTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleSelectAssetTab(item.key)}
+                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      active
+                        ? 'bg-white text-amber-700 shadow-xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-amber-400 dark:ring-slate-700'
+                        : 'text-slate-600 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {activeSection === 'electrical' && (
           <div className="border-t border-slate-200/80 bg-slate-50/90 dark:border-slate-800/80 dark:bg-slate-950/60">
             <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-3 py-1.5 sm:px-4">
@@ -327,6 +407,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             key={`overview-${refreshNonce}`}
             onOpenMaintenance={openMaintenance}
             onOpenProject={openProject}
+            onOpenAsset={openAsset}
             onOpenPanel={(panelId, accessoryId = null) => openPanel(panelId, null, accessoryId)}
             onOpenElectrical={() => {
               setActiveSection('electrical');
@@ -343,6 +424,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             onJumpConsumed={handleMaintenanceJumpConsumed}
             onOpenPanel={(panelId) => openPanel(panelId, null, null)}
             onOpenFloor={(floorId, roomId = null) => openFloor(floorId, null, roomId)}
+            onOpenAsset={(assetId) => openAsset(assetId)}
           />
         )}
 
@@ -358,6 +440,32 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
               setElectricalTab('upgrades');
             }}
           />
+        )}
+
+        {activeSection === 'assets' && assetTab === 'assets' && (
+          <AssetsView
+            key={`assets-${refreshNonce}`}
+            initialAssetId={assetJump?.assetId ?? null}
+            jumpNonce={assetJump?.nonce ?? null}
+            onJumpConsumed={handleAssetJumpConsumed}
+            onOpenFloor={(floorId, roomId = null) => openFloor(floorId, null, roomId)}
+            onOpenPanel={(panelId) => openPanel(panelId, null, null)}
+          />
+        )}
+
+        {activeSection === 'assets' && assetTab === 'specs' && (
+          <RoomSpecsView
+            key={`specs-${refreshNonce}-${specRoomJump?.nonce ?? 0}`}
+            initialRoomId={specRoomJump?.roomId ?? null}
+          />
+        )}
+
+        {activeSection === 'assets' && assetTab === 'documents' && (
+          <DocumentsView key={`documents-${refreshNonce}`} />
+        )}
+
+        {activeSection === 'assets' && assetTab === 'vendors' && (
+          <VendorsView key={`vendors-${refreshNonce}`} />
         )}
 
         {activeSection === 'electrical' && electricalTab === 'panels' && (
@@ -380,6 +488,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             jumpNonce={floorJump?.nonce ?? null}
             onJumpConsumed={handleFloorJumpConsumed}
             onOpenPanel={(panelId, breakerId = null) => openPanel(panelId, breakerId, null)}
+            onOpenRoomSpecs={(roomId) => openRoomSpecs(roomId)}
           />
         )}
 
@@ -411,7 +520,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
               key={item.key}
               type="button"
               onClick={() => handleSelectSection(item.key)}
-              className={`flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium ${
+              className={`flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium ${
                 active ? 'text-amber-700 dark:text-amber-400' : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -423,7 +532,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
         <button
           type="button"
           onClick={() => setShowSearch(true)}
-          className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium text-slate-600 dark:text-slate-400"
+          className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium text-slate-600 dark:text-slate-400"
         >
           <Search className="h-4 w-4" />
           Search
@@ -436,6 +545,16 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
           onSelectFloor={openFloor}
           onSelectMaintenance={(taskId) => openMaintenance(taskId)}
           onSelectProject={(projectId) => openProject(projectId)}
+          onSelectAsset={(assetId) => openAsset(assetId)}
+          onSelectRoomSpec={(roomId) => openRoomSpecs(roomId)}
+          onSelectDocuments={() => {
+            setActiveSection('assets');
+            setAssetTab('documents');
+          }}
+          onSelectVendors={() => {
+            setActiveSection('assets');
+            setAssetTab('vendors');
+          }}
           onClose={() => setShowSearch(false)}
         />
       )}

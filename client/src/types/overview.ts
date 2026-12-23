@@ -1,3 +1,4 @@
+import { Asset } from './asset';
 import { MaintenanceTask } from './maintenance';
 import { ProjectSummary } from './project';
 
@@ -25,6 +26,11 @@ export interface OverviewResponse {
     total_budget_cents: number;
     total_spent_cents: number;
     active_projects: ProjectSummary[];
+  };
+  assets: {
+    active_count: number;
+    needs_repair_count: number;
+    expiring_warranties: Asset[];
   };
   electrical: {
     panel_count: number;

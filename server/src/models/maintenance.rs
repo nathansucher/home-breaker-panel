@@ -51,6 +51,8 @@ pub struct MaintenanceTaskDto {
     pub fixture_name: Option<String>,
     pub panel_id: Option<String>,
     pub panel_name: Option<String>,
+    pub asset_id: Option<String>,
+    pub asset_name: Option<String>,
     pub log_count: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -135,6 +137,7 @@ pub struct UpsertMaintenanceTaskPayload {
     pub room_id: Option<String>,
     pub fixture_id: Option<String>,
     pub panel_id: Option<String>,
+    pub asset_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

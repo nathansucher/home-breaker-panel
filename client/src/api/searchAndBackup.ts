@@ -72,6 +72,42 @@ export interface SearchProjectHit {
   room_name: string | null;
 }
 
+export interface SearchAssetHit {
+  id: string;
+  name: string;
+  category: string;
+  status: string;
+  manufacturer: string;
+  model_number: string;
+  room_name: string | null;
+}
+
+export interface SearchRoomSpecHit {
+  id: string;
+  room_id: string;
+  room_name: string;
+  spec_type: string;
+  label: string;
+  brand: string;
+  color_name: string;
+  color_hex: string | null;
+}
+
+export interface SearchDocumentHit {
+  id: string;
+  title: string;
+  doc_type: string;
+  original_filename: string;
+  asset_name: string | null;
+}
+
+export interface SearchVendorHit {
+  id: string;
+  name: string;
+  trade: string;
+  phone: string;
+}
+
 export interface SearchResponse {
   panels: SearchPanelHit[];
   breakers: SearchBreakerHit[];
@@ -80,6 +116,10 @@ export interface SearchResponse {
   fixtures: SearchFixtureHit[];
   maintenance_tasks: SearchMaintenanceHit[];
   projects: SearchProjectHit[];
+  assets: SearchAssetHit[];
+  room_specs: SearchRoomSpecHit[];
+  documents: SearchDocumentHit[];
+  vendors: SearchVendorHit[];
 }
 
 export interface BackupImportResponse {
@@ -96,6 +136,10 @@ export interface BackupImportResponse {
     maintenance_tasks?: number;
     maintenance_logs?: number;
     projects?: number;
+    assets?: number;
+    room_specs?: number;
+    vendors?: number;
+    documents?: number;
     uploads_restored: number;
   };
 }

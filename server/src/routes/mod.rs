@@ -1,7 +1,9 @@
 pub mod accessories;
+pub mod assets;
 pub mod auth;
 pub mod backup;
 pub mod breakers;
+pub mod documents;
 pub mod fixtures;
 pub mod floors;
 pub mod health;
@@ -14,6 +16,7 @@ pub mod rooms;
 pub mod search;
 pub mod upgrades;
 pub mod uploads;
+pub mod vendors;
 
 use axum::extract::Multipart;
 use serde::Serialize;

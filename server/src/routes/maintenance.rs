@@ -71,6 +71,7 @@ async fn ensure_exists(
         "rooms" => "SELECT id FROM rooms WHERE id = ?",
         "fixtures" => "SELECT id FROM fixtures WHERE id = ?",
         "panels" => "SELECT id FROM panels WHERE id = ?",
+        "assets" => "SELECT id FROM assets WHERE id = ?",
         _ => return Err(AppError::BadRequest("Invalid reference table".to_string())),
     };
     let found = sqlx::query_as::<_, ExistsRow>(sql)
@@ -89,6 +90,7 @@ async fn validate_task_payload(
 ) -> Result<
     (
         Option<i64>,
+        Option<String>,
         Option<String>,
         Option<String>,
         Option<String>,
@@ -206,6 +208,10 @@ async fn validate_task_payload(
     if let Some(ref pid) = panel_id {
         ensure_exists(conn, "panels", pid, "Panel").await?;
     }
+    let asset_id = normalize_opt(payload.asset_id.as_deref());
+    if let Some(ref aid) = asset_id {
+        ensure_exists(conn, "assets", aid, "Asset").await?;
+    }
 
     Ok((
         interval_value,
@@ -215,6 +221,7 @@ async fn validate_task_payload(
         room_id,
         fixture_id,
         panel_id,
+        asset_id,
     ))
 }
 
@@ -236,6 +243,7 @@ SELECT
     t.room_id, r.name AS room_name,
     t.fixture_id, fx.name AS fixture_name,
     t.panel_id, p.name AS panel_name,
+    t.asset_id, a.name AS asset_name,
     (SELECT COUNT(*) FROM maintenance_logs ml WHERE ml.task_id = t.id) AS log_count,
     t.created_at, t.updated_at
 FROM maintenance_tasks t
@@ -243,6 +251,7 @@ LEFT JOIN floors fl ON fl.id = t.floor_id
 LEFT JOIN rooms r ON r.id = t.room_id
 LEFT JOIN fixtures fx ON fx.id = t.fixture_id
 LEFT JOIN panels p ON p.id = t.panel_id
+LEFT JOIN assets a ON a.id = t.asset_id
 WHERE t.id = ?
 "#;
 
@@ -299,6 +308,7 @@ pub async fn list_tasks(
             t.room_id, r.name AS room_name,
             t.fixture_id, fx.name AS fixture_name,
             t.panel_id, p.name AS panel_name,
+            t.asset_id, a.name AS asset_name,
             (SELECT COUNT(*) FROM maintenance_logs ml WHERE ml.task_id = t.id) AS log_count,
             t.created_at, t.updated_at
         FROM maintenance_tasks t
@@ -306,6 +316,7 @@ pub async fn list_tasks(
         LEFT JOIN rooms r ON r.id = t.room_id
         LEFT JOIN fixtures fx ON fx.id = t.fixture_id
         LEFT JOIN panels p ON p.id = t.panel_id
+        LEFT JOIN assets a ON a.id = t.asset_id
         WHERE (?1 IS NULL OR t.status = ?1)
           AND (?2 IS NULL OR t.category = ?2)
           AND (?3 IS NULL OR t.room_id = ?3)
@@ -344,8 +355,16 @@ pub async fn create_task(
     Json(payload): Json<UpsertMaintenanceTaskPayload>,
 ) -> Result<(StatusCode, Json<MaintenanceTaskDto>), AppError> {
     let mut conn = state.pool.acquire().await?;
-    let (interval_value, interval_unit, next_due_date, floor_id, room_id, fixture_id, panel_id) =
-        validate_task_payload(&mut conn, &payload).await?;
+    let (
+        interval_value,
+        interval_unit,
+        next_due_date,
+        floor_id,
+        room_id,
+        fixture_id,
+        panel_id,
+        asset_id,
+    ) = validate_task_payload(&mut conn, &payload).await?;
 
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
@@ -357,9 +376,9 @@ pub async fn create_task(
             schedule_type, interval_value, interval_unit, anchor_mode,
             next_due_date, estimated_minutes, estimated_cost_cents,
             consumables_notes, floor_id, room_id, fixture_id, panel_id,
-            created_at, updated_at
+            asset_id, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&id)
@@ -380,6 +399,7 @@ pub async fn create_task(
     .bind(room_id)
     .bind(fixture_id)
     .bind(panel_id)
+    .bind(asset_id)
     .bind(&now)
     .bind(&now)
     .execute(&mut *conn)
@@ -397,8 +417,16 @@ pub async fn update_task(
 ) -> Result<Json<MaintenanceTaskDto>, AppError> {
     let mut conn = state.pool.acquire().await?;
     let _existing = fetch_task_dto_conn(&mut conn, &id).await?;
-    let (interval_value, interval_unit, next_due_date, floor_id, room_id, fixture_id, panel_id) =
-        validate_task_payload(&mut conn, &payload).await?;
+    let (
+        interval_value,
+        interval_unit,
+        next_due_date,
+        floor_id,
+        room_id,
+        fixture_id,
+        panel_id,
+        asset_id,
+    ) = validate_task_payload(&mut conn, &payload).await?;
 
     let now = Utc::now().to_rfc3339();
     sqlx::query(
@@ -408,7 +436,7 @@ pub async fn update_task(
             schedule_type = ?, interval_value = ?, interval_unit = ?, anchor_mode = ?,
             next_due_date = ?, estimated_minutes = ?, estimated_cost_cents = ?,
             consumables_notes = ?, floor_id = ?, room_id = ?, fixture_id = ?,
-            panel_id = ?, updated_at = ?
+            panel_id = ?, asset_id = ?, updated_at = ?
         WHERE id = ?
         "#,
     )
@@ -429,6 +457,7 @@ pub async fn update_task(
     .bind(room_id)
     .bind(fixture_id)
     .bind(panel_id)
+    .bind(asset_id)
     .bind(&now)
     .bind(&id)
     .execute(&mut *conn)
@@ -714,6 +743,7 @@ pub async fn export_calendar_ics(
             t.room_id, r.name AS room_name,
             t.fixture_id, fx.name AS fixture_name,
             t.panel_id, p.name AS panel_name,
+            t.asset_id, a.name AS asset_name,
             (SELECT COUNT(*) FROM maintenance_logs ml WHERE ml.task_id = t.id) AS log_count,
             t.created_at, t.updated_at
         FROM maintenance_tasks t
@@ -721,6 +751,7 @@ pub async fn export_calendar_ics(
         LEFT JOIN rooms r ON r.id = t.room_id
         LEFT JOIN fixtures fx ON fx.id = t.fixture_id
         LEFT JOIN panels p ON p.id = t.panel_id
+        LEFT JOIN assets a ON a.id = t.asset_id
         WHERE t.status = 'active' AND t.next_due_date IS NOT NULL
         ORDER BY t.next_due_date ASC
         "#,

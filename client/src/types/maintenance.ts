@@ -38,6 +38,8 @@ export interface MaintenanceTask {
   fixture_name: string | null;
   panel_id: string | null;
   panel_name: string | null;
+  asset_id: string | null;
+  asset_name: string | null;
   log_count: number;
   created_at: string;
   updated_at: string;
@@ -96,6 +98,7 @@ export interface UpsertMaintenanceTaskPayload {
   room_id: string | null;
   fixture_id: string | null;
   panel_id: string | null;
+  asset_id?: string | null;
 }
 
 export interface CompleteMaintenancePayload {
