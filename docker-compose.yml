@@ -1,10 +1,10 @@
 services:
-  home-breaker-panel:
-    image: ghcr.io/nathansucher/home-breaker-panel:2
+  home-ops:
+    image: ghcr.io/nathansucher/home-ops:2
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: home-breaker-panel
+    container_name: home-ops
     restart: unless-stopped
     read_only: true
     cap_drop:

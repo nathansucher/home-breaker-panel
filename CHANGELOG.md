@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - 2026-12-23
+## [2.0.0] - 2026-12-24
 
 ### Added
 
@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Rebranded UI from Home Breaker Panel to **Home Ops** while preserving existing crate, binary, Docker image, and SQLite filenames.
+- Rebranded UI from Home Breaker Panel to **Home Ops** while preserving existing crate, binary, and SQLite filenames (Docker image is now published at `ghcr.io/nathansucher/home-ops`).
 - Enforced role-based access control on all API endpoints, moved backup export/import to admin-only, and updated `reset-password` CLI to support household accounts safely.
 
 ## [1.1.4] - 2026-12-14
