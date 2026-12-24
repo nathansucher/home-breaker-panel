@@ -404,7 +404,7 @@ pub async fn get_spend_analytics(
         FROM maintenance_logs ml
         WHERE ml.actual_cost_cents IS NOT NULL
         UNION
-        SELECT DISTINCT substr(COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.updated_at), 1, 4) AS yr
+        SELECT DISTINCT substr(COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.created_at), 1, 4) AS yr
         FROM project_expenses pe
         WHERE pe.status IN ('purchased', 'ordered')
         UNION
@@ -470,13 +470,13 @@ pub async fn get_spend_analytics(
 
     let proj_rows = sqlx::query_as::<_, SpendEntryRow>(
         r#"
-        SELECT COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.updated_at) AS date_str,
+        SELECT COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.created_at) AS date_str,
                p.category AS category,
                pe.amount_cents AS amount_cents
         FROM project_expenses pe
         JOIN projects p ON p.id = pe.project_id
         WHERE pe.status IN ('purchased', 'ordered')
-          AND substr(COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.updated_at), 1, 4) = ?
+          AND substr(COALESCE(NULLIF(TRIM(pe.incurred_date), ''), pe.created_at), 1, 4) = ?
         "#,
     )
     .bind(&year)

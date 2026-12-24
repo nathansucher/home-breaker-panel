@@ -493,6 +493,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         {activeSection === 'overview' && (
           <OverviewView
             key={`overview-${refreshNonce}`}
+            readOnly={isViewer}
             onOpenMaintenance={openMaintenance}
             onOpenProject={openProject}
             onOpenAsset={openAsset}
@@ -515,6 +516,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         {activeSection === 'maintenance' && (
           <MaintenanceView
             key={`maintenance-${refreshNonce}`}
+            readOnly={isViewer}
             initialTaskId={maintenanceJump?.taskId ?? null}
             jumpNonce={maintenanceJump?.nonce ?? null}
             onJumpConsumed={handleMaintenanceJumpConsumed}
@@ -527,6 +529,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         {activeSection === 'projects' && (
           <ProjectsView
             key={`projects-${refreshNonce}`}
+            readOnly={isViewer}
             initialProjectId={projectJump?.projectId ?? null}
             jumpNonce={projectJump?.nonce ?? null}
             onJumpConsumed={handleProjectJumpConsumed}
@@ -541,6 +544,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         {activeSection === 'assets' && assetTab === 'assets' && (
           <AssetsView
             key={`assets-${refreshNonce}`}
+            readOnly={isViewer}
             initialAssetId={assetJump?.assetId ?? null}
             jumpNonce={assetJump?.nonce ?? null}
             onJumpConsumed={handleAssetJumpConsumed}
@@ -552,12 +556,13 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         {activeSection === 'assets' && assetTab === 'specs' && (
           <RoomSpecsView
             key={`specs-${refreshNonce}-${specRoomJump?.nonce ?? 0}`}
+            readOnly={isViewer}
             initialRoomId={specRoomJump?.roomId ?? null}
           />
         )}
 
         {activeSection === 'assets' && assetTab === 'documents' && (
-          <DocumentsView key={`documents-${refreshNonce}`} />
+          <DocumentsView key={`documents-${refreshNonce}`} readOnly={isViewer} />
         )}
 
         {activeSection === 'assets' && assetTab === 'consumables' && (
@@ -570,12 +575,13 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         )}
 
         {activeSection === 'assets' && assetTab === 'vendors' && (
-          <VendorsView key={`vendors-${refreshNonce}`} />
+          <VendorsView key={`vendors-${refreshNonce}`} readOnly={isViewer} />
         )}
 
         {activeSection === 'electrical' && electricalTab === 'panels' && (
           <PanelsView
             key={`panels-${refreshNonce}`}
+            readOnly={isViewer}
             initialPanelId={panelJump?.panelId ?? null}
             initialSelectedBreakerId={panelJump?.breakerId ?? null}
             initialSelectedAccessoryId={panelJump?.accessoryId ?? null}
@@ -587,6 +593,7 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         {activeSection === 'electrical' && electricalTab === 'floors' && (
           <FloorsView
             key={`floors-${refreshNonce}`}
+            forceReadOnly={isViewer}
             initialFloorId={floorJump?.floorId ?? null}
             initialSelectedFixtureId={floorJump?.fixtureId ?? null}
             initialSelectedRoomId={floorJump?.roomId ?? null}
@@ -614,7 +621,10 @@ export function AppShell({ username, role, version, onLoggedOut }: AppShellProps
         )}
 
         {activeSection === 'electrical' && electricalTab === 'upgrades' && (
-          <UpgradePlanner onMutatedLiveData={() => setRefreshNonce((n) => n + 1)} />
+          <UpgradePlanner
+            readOnly={isViewer}
+            onMutatedLiveData={() => setRefreshNonce((n) => n + 1)}
+          />
         )}
       </main>
 

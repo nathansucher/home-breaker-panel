@@ -66,6 +66,7 @@ import { FloorEditorModal } from './FloorEditorModal';
 import { RoomEditorModal } from './RoomEditorModal';
 
 interface FloorsViewProps {
+  forceReadOnly?: boolean;
   initialFloorId?: string | null;
   initialSelectedFixtureId?: string | null;
   initialSelectedRoomId?: string | null;
@@ -78,6 +79,7 @@ interface FloorsViewProps {
 }
 
 export function FloorsView({
+  forceReadOnly = false,
   initialFloorId = null,
   initialSelectedFixtureId = null,
   initialSelectedRoomId = null,
@@ -97,6 +99,7 @@ export function FloorsView({
   const [toolMode, setToolMode] = useState<FloorToolMode>('select');
   const [stickyTool, setStickyTool] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
+  const effectiveReadOnly = forceReadOnly || readOnly;
   const [showGrid, setShowGrid] = useState(true);
   const [movePinsWithRoom, setMovePinsWithRoom] = useState(true);
   const [colorByCircuit, setColorByCircuit] = useState(true);
@@ -225,6 +228,7 @@ export function FloorsView({
       setSelectedRoomId(initialSelectedRoomId);
       setSelectedFixtureId(initialSelectedFixtureId);
       setSelectedSystemPinId(initialSelectedSystemPinId);
+      if (initialSelectedFixtureId) setShowElectricalLayer(true);
       pendingRevealPinIdRef.current = initialSelectedSystemPinId;
       onJumpConsumed?.(jumpNonce);
       return;
@@ -236,6 +240,7 @@ export function FloorsView({
       setSelectedRoomId(initialSelectedRoomId);
       setSelectedFixtureId(initialSelectedFixtureId);
       setSelectedSystemPinId(initialSelectedSystemPinId);
+      if (initialSelectedFixtureId) setShowElectricalLayer(true);
       pendingRevealPinIdRef.current = initialSelectedSystemPinId;
     }
   }, [
@@ -442,14 +447,16 @@ export function FloorsView({
             );
           })}
 
-          <button
-            type="button"
-            onClick={() => setShowFloorModal('create')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Floor
-          </button>
+          {!forceReadOnly && (
+            <button
+              type="button"
+              onClick={() => setShowFloorModal('create')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Floor
+            </button>
+          )}
         </div>
 
         {detail && (
@@ -462,14 +469,16 @@ export function FloorsView({
               <ShieldAlert className="h-3.5 w-3.5" />
               Emergency Sheet
             </button>
-            <button
-              type="button"
-              onClick={() => setShowFloorModal('edit')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              Floor Settings / Image
-            </button>
+            {!forceReadOnly && (
+              <button
+                type="button"
+                onClick={() => setShowFloorModal('edit')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                Floor Settings / Image
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -519,7 +528,7 @@ export function FloorsView({
                   <button
                     key={tool.mode}
                     type="button"
-                    disabled={readOnly && !allowedInReadOnly}
+                    disabled={effectiveReadOnly && !allowedInReadOnly}
                     onClick={() => setToolMode(tool.mode)}
                     title={
                       tool.mode === 'pan'
@@ -555,25 +564,27 @@ export function FloorsView({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !readOnly;
-                  setReadOnly(next);
-                  if (next && toolMode !== 'pan') {
-                    setToolMode('select');
-                  }
-                }}
-                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                  readOnly
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                    : 'border-slate-300 dark:border-slate-700'
-                }`}
-                title="Lock layout to prevent accidental drags (ideal on mobile)"
-              >
-                {readOnly ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                {readOnly ? 'Locked' : 'Unlocked'}
-              </button>
+              {!forceReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !readOnly;
+                    setReadOnly(next);
+                    if (next && toolMode !== 'pan') {
+                      setToolMode('select');
+                    }
+                  }}
+                  className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                    readOnly
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-300 dark:border-slate-700'
+                  }`}
+                  title="Lock layout to prevent accidental drags (ideal on mobile)"
+                >
+                  {readOnly ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                  {readOnly ? 'Locked' : 'Unlocked'}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -750,7 +761,7 @@ export function FloorsView({
           <FloorCanvas
             floor={detail}
             toolMode={toolMode}
-            readOnly={readOnly}
+            readOnly={effectiveReadOnly}
             showGrid={showGrid}
             colorByCircuit={colorByCircuit}
             unassignedOnly={unassignedOnly}
@@ -935,14 +946,16 @@ export function FloorsView({
                     Specs{selectedRoomSpecs.length > 0 ? ` (${selectedRoomSpecs.length})` : ''}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setEditingRoom(selectedRoom)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Edit Room
-                </button>
+                {!forceReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingRoom(selectedRoom)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Room
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1003,19 +1016,21 @@ export function FloorsView({
                   <QrCode className="h-3.5 w-3.5" />
                   QR Label
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSystemPinModal({
-                      pin: selectedSystemPin,
-                      pos: { x: selectedSystemPin.x, y: selectedSystemPin.y },
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Edit Pin
-                </button>
+                {!forceReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSystemPinModal({
+                        pin: selectedSystemPin,
+                        pos: { x: selectedSystemPin.x, y: selectedSystemPin.y },
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Pin
+                  </button>
+                )}
               </div>
             </div>
           )}

@@ -23,6 +23,7 @@ import { PrintDirectory } from './PrintDirectory';
 import { QrLabelModal } from '../ui/QrLabelModal';
 
 interface PanelsViewProps {
+  readOnly?: boolean;
   initialPanelId?: string | null;
   initialSelectedBreakerId?: string | null;
   initialSelectedAccessoryId?: string | null;
@@ -31,6 +32,7 @@ interface PanelsViewProps {
 }
 
 export function PanelsView({
+  readOnly = false,
   initialPanelId = null,
   initialSelectedBreakerId = null,
   initialSelectedAccessoryId = null,
@@ -240,7 +242,7 @@ export function PanelsView({
     el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
-  const isReadOnly = Boolean(detail && detail.status !== 'active');
+  const isReadOnly = readOnly || Boolean(detail && detail.status !== 'active');
 
   if (loading) {
     return (
@@ -303,7 +305,7 @@ export function PanelsView({
             );
           })}
 
-          {statusFilter === 'active' && (
+          {statusFilter === 'active' && !readOnly && (
             <button
               type="button"
               onClick={() => setShowPanelModal('create')}

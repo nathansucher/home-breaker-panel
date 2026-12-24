@@ -19,10 +19,11 @@ interface RoomOption {
 const SPEC_TYPES = Object.keys(SPEC_TYPE_LABELS) as SpecType[];
 
 interface RoomSpecsViewProps {
+  readOnly?: boolean;
   initialRoomId?: string | null;
 }
 
-export function RoomSpecsView({ initialRoomId }: RoomSpecsViewProps) {
+export function RoomSpecsView({ readOnly = false, initialRoomId }: RoomSpecsViewProps) {
   const [specs, setSpecs] = useState<RoomSpec[]>([]);
   const [roomOptions, setRoomOptions] = useState<RoomOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,18 +85,20 @@ export function RoomSpecsView({ initialRoomId }: RoomSpecsViewProps) {
             Paint colors, swatches, flooring SKUs, bulb types, and filter sizes per room.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={roomOptions.length === 0}
-          onClick={() => {
-            setEditing(null);
-            setShowModal(true);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Spec
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            disabled={roomOptions.length === 0}
+            onClick={() => {
+              setEditing(null);
+              setShowModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Spec
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -165,27 +168,29 @@ export function RoomSpecsView({ initialRoomId }: RoomSpecsViewProps) {
                     </div>
                   </div>
                 </div>
-                <div className="flex shrink-0 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing(s);
-                      setShowModal(true);
-                    }}
-                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
-                    title="Edit"
-                  >
-                    <Edit2 className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(s)}
-                    className="rounded p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500"
-                    title="Delete"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                {!readOnly && (
+                  <div className="flex shrink-0 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(s);
+                        setShowModal(true);
+                      }}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                      title="Edit"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(s)}
+                      className="rounded p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500"
+                      title="Delete"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="mt-2.5 space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
                 {(s.brand || s.color_name) && (

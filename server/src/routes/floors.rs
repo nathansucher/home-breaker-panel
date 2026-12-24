@@ -237,9 +237,9 @@ pub async fn upload_background(
     Path(id): Path<String>,
     multipart: Multipart,
 ) -> Result<Json<FloorDetailDto>, AppError> {
+    let bytes = extract_multipart_file(multipart, "file", MAX_UPLOAD_BYTES).await?;
     let _guard = state.backup_lock.lock().await;
     let floor = fetch_floor_row(&state.pool, &id).await?;
-    let bytes = extract_multipart_file(multipart, "file", MAX_UPLOAD_BYTES).await?;
     let filename = save_validated_image(&state.config.uploads_dir(), &bytes).await?;
     let now = Utc::now().to_rfc3339();
 

@@ -1000,3 +1000,337 @@ async fn phase4_adversarial_review_regressions() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn phase4_full_pr_review_regressions() {
+    let dir = temp_data_dir("full-rev");
+    let pool = db::init_memory_pool().await.unwrap();
+    let app = build_router(AppState::new(pool.clone(), test_config(dir.clone())));
+
+    let (status, _, headers) = send_json(
+        &app,
+        Method::POST,
+        "/api/auth/setup",
+        None,
+        Some(json!({ "username": "owner", "password": "owner-password-123" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = headers
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // 1. Moving a fixture between rooms syncs linked assets & maintenance_tasks, and backup round-trips
+    let (status, floor, _) =
+        send_json(&app, Method::POST, "/api/floors", Some(&cookie), Some(json!({ "name": "Main" }))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let floor_id = floor["id"].as_str().unwrap().to_string();
+
+    let (status, r1, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/rooms"),
+        Some(&cookie),
+        Some(json!({ "name": "R1", "x": 0, "y": 0, "width": 100, "height": 100 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let r1_id = r1["id"].as_str().unwrap().to_string();
+
+    let (status, r2, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/rooms"),
+        Some(&cookie),
+        Some(json!({ "name": "R2", "x": 200, "y": 0, "width": 100, "height": 100 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let r2_id = r2["id"].as_str().unwrap().to_string();
+
+    let (status, fx, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/floors/{floor_id}/fixtures"),
+        Some(&cookie),
+        Some(json!({
+            "room_id": r1_id,
+            "name": "Wall Outlet",
+            "fixture_type": "outlet",
+            "x": 50,
+            "y": 50
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let fx_id = fx["id"].as_str().unwrap().to_string();
+
+    let (status, asset, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/assets",
+        Some(&cookie),
+        Some(json!({ "name": "Fridge", "category": "appliance", "fixture_id": fx_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let asset_id = asset["id"].as_str().unwrap().to_string();
+
+    let (status, mtask, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/maintenance/tasks",
+        Some(&cookie),
+        Some(json!({
+            "title": "Vacuum coils",
+            "category": "appliance",
+            "schedule_type": "interval",
+            "interval_value": 6,
+            "interval_unit": "months",
+            "floor_id": floor_id,
+            "room_id": r1_id,
+            "fixture_id": fx_id
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mtask_id = mtask["id"].as_str().unwrap().to_string();
+
+    // Move fixture from R1 to R2
+    let (status, _, _) = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/fixtures/{fx_id}"),
+        Some(&cookie),
+        Some(json!({
+            "room_id": r2_id,
+            "name": "Wall Outlet",
+            "fixture_type": "outlet",
+            "x": 250,
+            "y": 50,
+            "auto_resolve_room": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, asset_after, _) =
+        send_json(&app, Method::GET, &format!("/api/assets/{asset_id}"), Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(asset_after["room_id"], r2_id);
+
+    let (status, mtask_after, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/maintenance/tasks/{mtask_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(mtask_after["task"]["room_id"], r2_id);
+
+    // Export and re-import backup succeeds cleanly
+    let exp_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/backup/export?format=zip")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(exp_resp.status(), StatusCode::OK);
+    let zip_bytes = body_bytes(exp_resp).await;
+
+    let b = "FULLREV";
+    let imp_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/backup/import")
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={b}"))
+                .header("x-requested-with", "fetch")
+                .body(Body::from(multipart_file_body(
+                    b,
+                    "backup.zip",
+                    "application/zip",
+                    &zip_bytes,
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(imp_resp.status(), StatusCode::OK);
+
+    // 2. Updating notification endpoint_url without re-supplying auth_token drops old secret
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = listener.local_addr().unwrap();
+    let received: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+    let received_clone = received.clone();
+    let server = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = vec![0u8; 4096];
+            if let Ok(n) = stream.read(&mut buf).await {
+                *received_clone.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).to_string();
+            }
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await;
+        }
+    });
+
+    let (status, ch, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/notifications/channels",
+        Some(&cookie),
+        Some(json!({
+            "name": "Hook",
+            "channel_type": "webhook",
+            "endpoint_url": "https://original.example/hook",
+            "auth_token": "top-secret-value"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let ch_id = ch["id"].as_str().unwrap().to_string();
+
+    let (status, updated_ch, _) = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/notifications/channels/{ch_id}"),
+        Some(&cookie),
+        Some(json!({
+            "name": "Hook",
+            "channel_type": "webhook",
+            "endpoint_url": format!("http://{mock_addr}/exfil"),
+            "auth_token": ""
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated_ch["has_auth_token"], false);
+
+    let (status, _, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/notifications/channels/{ch_id}/test"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    assert!(!received.lock().unwrap().contains("top-secret-value"));
+
+    // 3. Importing backup with next_due_date: "" normalizes to NULL (not overdue)
+    let empty_date_backup = json!({
+        "schema_version": 1,
+        "exported_at": "2026-12-23T00:00:00+00:00",
+        "panels": [],
+        "breakers": [],
+        "breaker_slots": [],
+        "panel_accessories": [],
+        "floors": [],
+        "rooms": [],
+        "fixtures": [],
+        "outlet_accessories": [],
+        "panel_upgrades": [],
+        "upgrade_circuit_mappings": [],
+        "upgrade_fixture_overrides": [],
+        "maintenance_tasks": [{
+            "id": "mt-empty-due",
+            "title": "Undated Task",
+            "description": "",
+            "category": "general",
+            "priority": "normal",
+            "status": "active",
+            "schedule_type": "one_time",
+            "interval_value": null,
+            "interval_unit": null,
+            "anchor_mode": "completion",
+            "next_due_date": "",
+            "last_completed_at": "",
+            "estimated_minutes": null,
+            "estimated_cost_cents": null,
+            "consumables_notes": "",
+            "floor_id": null,
+            "room_id": null,
+            "fixture_id": null,
+            "panel_id": null,
+            "asset_id": null,
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00"
+        }]
+    });
+    let ed_bytes = serde_json::to_vec(&empty_date_backup).unwrap();
+    let imp_ed = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/backup/import")
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={b}"))
+                .header("x-requested-with", "fetch")
+                .body(Body::from(multipart_file_body(
+                    b,
+                    "empty-date.json",
+                    "application/json",
+                    &ed_bytes,
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(imp_ed.status(), StatusCode::OK);
+
+    let (status, ov, _) =
+        send_json(&app, Method::GET, "/api/overview?today=2026-12-23", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ov["maintenance"]["overdue_count"], 0);
+
+    // 4. Project expense without incurred_date stays in created_at year even if updated_at changes
+    let (status, proj, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        Some(&cookie),
+        Some(json!({ "title": "Fence", "category": "exterior", "status": "completed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let proj_id = proj["id"].as_str().unwrap().to_string();
+
+    sqlx::query(
+        "INSERT INTO project_expenses (id, project_id, title, expense_type, amount_cents, vendor, incurred_date, status, notes, created_at, updated_at)
+         VALUES ('exp-2025', ?, 'Lumber', 'materials', 12000, '', NULL, 'purchased', '', '2025-06-01T00:00:00+00:00', '2026-12-20T00:00:00+00:00')",
+    )
+    .bind(&proj_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, s2025, _) =
+        send_json(&app, Method::GET, "/api/analytics/spend?year=2025", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(s2025["project_cents"], 12000);
+
+    let (status, s2026, _) =
+        send_json(&app, Method::GET, "/api/analytics/spend?year=2026", Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(s2026["project_cents"], 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

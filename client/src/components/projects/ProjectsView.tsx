@@ -13,6 +13,7 @@ import { ProjectDetailView } from './ProjectDetailView';
 import { ProjectEditorModal } from './ProjectEditorModal';
 
 interface ProjectsViewProps {
+  readOnly?: boolean;
   initialProjectId?: string | null;
   jumpNonce?: number | null;
   onJumpConsumed?: (nonce: number) => void;
@@ -30,6 +31,7 @@ const BOARD_STATUSES: ProjectStatus[] = [
 ];
 
 export function ProjectsView({
+  readOnly = false,
   initialProjectId,
   jumpNonce,
   onJumpConsumed,
@@ -87,7 +89,9 @@ export function ProjectsView({
   if (selectedProjectId) {
     return (
       <ProjectDetailView
+        key={selectedProjectId}
         projectId={selectedProjectId}
+        readOnly={readOnly}
         onBack={() => {
           setSelectedProjectId(null);
           void loadProjects();
@@ -192,14 +196,16 @@ export function ProjectsView({
               <Columns3 className="h-3.5 w-3.5" />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowEditor(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Project
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setShowEditor(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Project
+            </button>
+          )}
         </div>
       </div>
 

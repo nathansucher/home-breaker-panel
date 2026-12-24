@@ -359,16 +359,28 @@ pub async fn delete(
     _session: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<OkResponse>, AppError> {
-    let existing = fetch_upgrade_row(&state.pool, &id).await?;
+    let _guard = state.backup_lock.lock().await;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let existing = sqlx::query_as::<_, PanelUpgradeRow>(
+        "SELECT * FROM panel_upgrades WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("Upgrade '{id}' not found")))?;
     if existing.status == "completed" {
         return Err(AppError::BadRequest(
             "Completed upgrades cannot be deleted (revert first)".to_string(),
         ));
     }
 
-    let target_panel = fetch_panel_row(&state.pool, &existing.target_panel_id).await.ok();
+    let target_panel = sqlx::query_as::<_, crate::models::panel::PanelRow>(
+        "SELECT * FROM panels WHERE id = ?",
+    )
+        .bind(&existing.target_panel_id)
+        .fetch_optional(&mut *tx)
+        .await?;
 
-    let mut tx = state.pool.begin().await?;
     sqlx::query("DELETE FROM panel_upgrades WHERE id = ?")
         .bind(&id)
         .execute(&mut *tx)

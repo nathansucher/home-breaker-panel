@@ -36,7 +36,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function DocumentsView() {
+export function DocumentsView({ readOnly = false }: { readOnly?: boolean }) {
   const [docs, setDocs] = useState<HomeDocument[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -148,10 +148,11 @@ export function DocumentsView() {
         </p>
       </div>
 
-      <form
-        onSubmit={handleUpload}
-        className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-slate-900"
-      >
+      {!readOnly && (
+        <form
+          onSubmit={handleUpload}
+          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-slate-900"
+        >
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
           <input
             type="text"
@@ -246,6 +247,7 @@ export function DocumentsView() {
           </button>
         </div>
       </form>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <select
@@ -327,14 +329,16 @@ export function DocumentsView() {
                 >
                   <Download className="h-3.5 w-3.5" />
                 </a>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(d)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-500"
-                  title="Delete"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(d)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-500"
+                    title="Delete"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           ))}

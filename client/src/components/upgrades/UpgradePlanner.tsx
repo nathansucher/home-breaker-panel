@@ -59,6 +59,7 @@ import { CutoverSheetPrint } from './CutoverSheetPrint';
 import { ShoppingListModal } from './ShoppingListModal';
 
 interface UpgradePlannerProps {
+  readOnly?: boolean;
   onMutatedLiveData?: () => void;
 }
 
@@ -96,7 +97,7 @@ function sameTargetSet(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((id) => b.includes(id));
 }
 
-export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
+export function UpgradePlanner({ readOnly = false, onMutatedLiveData }: UpgradePlannerProps) {
   const electricianNotesId = useId();
   const [upgrades, setUpgrades] = useState<UpgradeSummary[]>([]);
   const [activePanels, setActivePanels] = useState<PanelSummary[]>([]);
@@ -711,7 +712,7 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
   }
 
   const isLocked =
-    detail?.status === 'completed' || detail?.status === 'cancelled';
+    readOnly || detail?.status === 'completed' || detail?.status === 'cancelled';
 
   const persistedChecklist = useMemo(
     () => parseChecklist(detail?.checklist_json),
@@ -798,15 +799,17 @@ export function UpgradePlanner({ onMutatedLiveData }: UpgradePlannerProps) {
             );
           })}
 
-          <button
-            type="button"
-            disabled={activePanels.length === 0}
-            onClick={() => setShowCreateModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Plan Panel Upgrade
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              disabled={activePanels.length === 0}
+              onClick={() => setShowCreateModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Plan Panel Upgrade
+            </button>
+          )}
         </div>
 
         {detail && (

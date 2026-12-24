@@ -200,7 +200,10 @@ export function CompleteTaskModal({
               type="file"
               accept="image/png,image/jpeg,image/webp"
               className="hidden"
-              onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                setPhotoFile(e.target.files?.[0] ?? null);
+                e.target.value = '';
+              }}
             />
           </label>
         </div>

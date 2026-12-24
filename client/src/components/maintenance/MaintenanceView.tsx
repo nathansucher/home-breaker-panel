@@ -39,6 +39,7 @@ import { TemplatePickerModal } from './TemplatePickerModal';
 type FilterTab = 'all' | 'overdue' | 'soon' | 'upcoming' | 'paused';
 
 interface MaintenanceViewProps {
+  readOnly?: boolean;
   initialTaskId?: string | null;
   jumpNonce?: number | null;
   onJumpConsumed?: (nonce: number) => void;
@@ -50,6 +51,7 @@ interface MaintenanceViewProps {
 const CATEGORIES = Object.keys(MAINTENANCE_CATEGORY_LABELS) as MaintenanceCategory[];
 
 export function MaintenanceView({
+  readOnly = false,
   initialTaskId,
   jumpNonce,
   onJumpConsumed,
@@ -216,14 +218,16 @@ export function MaintenanceView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowTemplates(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-            Starter Templates
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setShowTemplates(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+              Starter Templates
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportIcs}
@@ -232,17 +236,19 @@ export function MaintenanceView({
             <Calendar className="h-3.5 w-3.5" />
             Export .ics
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingTask(null);
-              setShowEditor(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Task
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingTask(null);
+                setShowEditor(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Task
+            </button>
+          )}
         </div>
       </div>
 
@@ -372,17 +378,19 @@ export function MaintenanceView({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setCompletingTask(task);
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-600/25 dark:text-emerald-400"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Complete
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCompletingTask(task);
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-600/25 dark:text-emerald-400"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Complete
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -409,27 +417,29 @@ export function MaintenanceView({
                     {selectedTask.next_due_date ? ` · Next due ${selectedTask.next_due_date}` : ''}
                   </p>
                 </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingTask(selectedTask);
-                      setShowEditor(true);
-                    }}
-                    title="Edit task"
-                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  >
-                    <Edit2 className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteTask(selectedTask)}
-                    title="Delete task"
-                    className="rounded-lg p-1.5 text-red-500 hover:bg-red-500/10"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                {!readOnly && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTask(selectedTask);
+                        setShowEditor(true);
+                      }}
+                      title="Edit task"
+                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteTask(selectedTask)}
+                      title="Delete task"
+                      className="rounded-lg p-1.5 text-red-500 hover:bg-red-500/10"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {selectedTask.description && (
@@ -502,13 +512,15 @@ export function MaintenanceView({
               <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="font-semibold">Completion History</span>
-                  <button
-                    type="button"
-                    onClick={() => setCompletingTask(selectedTask)}
-                    className="text-[11px] font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
-                  >
-                    + Log Now
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setCompletingTask(selectedTask)}
+                      className="text-[11px] font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+                    >
+                      + Log Now
+                    </button>
+                  )}
                 </div>
 
                 {logsLoading ? (
@@ -527,14 +539,16 @@ export function MaintenanceView({
                             {log.completed_at.slice(0, 10)}
                             {log.performed_by ? ` · ${log.performed_by}` : ''}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteLog(log.id)}
-                            title="Delete log"
-                            className="text-slate-400 hover:text-red-500"
-                          >
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLog(log.id)}
+                              title="Delete log"
+                              className="text-slate-400 hover:text-red-500"
+                            >
                             <Trash2 className="h-3 w-3" />
-                          </button>
+                            </button>
+                          )}
                         </div>
                         {(log.actual_cost_cents != null || log.duration_minutes != null) && (
                           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
