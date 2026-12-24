@@ -135,32 +135,41 @@ export function AdminSettingsModal({ onClose }: AdminSettingsModalProps) {
 
   async function handleRoleChange(user: HouseholdUser, role: UserRole) {
     setError(null);
+    setBusy(true);
     try {
       await updateUser(user.id, { role });
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to update role.');
+    } finally {
+      setBusy(false);
     }
   }
 
   async function handleToggleActive(user: HouseholdUser) {
     setError(null);
+    setBusy(true);
     try {
       await updateUser(user.id, { is_active: !user.is_active });
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to update user status.');
+    } finally {
+      setBusy(false);
     }
   }
 
   async function handleDeleteUser(user: HouseholdUser) {
     if (!window.confirm(`Delete household user "${user.username}"?`)) return;
     setError(null);
+    setBusy(true);
     try {
       await deleteUser(user.id);
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete user.');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -316,7 +325,12 @@ export function AdminSettingsModal({ onClose }: AdminSettingsModalProps) {
 
   return (
     <>
-      <Modal titleId={titleId} onClose={onClose} maxWidthClass="max-w-3xl">
+      <Modal
+        titleId={titleId}
+        onClose={onClose}
+        preventClose={busy || Boolean(qrTarget)}
+        maxWidthClass="max-w-3xl"
+      >
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Settings className="h-5 w-5 text-amber-500" />
@@ -398,8 +412,9 @@ export function AdminSettingsModal({ onClose }: AdminSettingsModalProps) {
                     <div className="flex items-center gap-2">
                       <select
                         value={u.role}
+                        disabled={busy}
                         onChange={(e) => void handleRoleChange(u, e.target.value as UserRole)}
-                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
                       >
                         <option value="admin">Admin</option>
                         <option value="member">Member</option>
@@ -672,9 +687,21 @@ export function AdminSettingsModal({ onClose }: AdminSettingsModalProps) {
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(createdShareUrl);
-                      setCopiedToken(true);
-                      setTimeout(() => setCopiedToken(false), 1800);
+                      void (async () => {
+                        if (!navigator.clipboard?.writeText) {
+                          setError(
+                            'Clipboard unavailable on non-HTTPS origins. Select and copy the URL above.'
+                          );
+                          return;
+                        }
+                        try {
+                          await navigator.clipboard.writeText(createdShareUrl);
+                          setCopiedToken(true);
+                          setTimeout(() => setCopiedToken(false), 1800);
+                        } catch {
+                          setError('Could not copy automatically. Select and copy the URL above.');
+                        }
+                      })();
                     }}
                     className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 font-semibold text-slate-950"
                   >

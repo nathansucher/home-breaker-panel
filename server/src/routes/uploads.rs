@@ -5,7 +5,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 
 use crate::auth::AuthSession;
-use crate::domain::upload_safety::{detect_image_magic, sanitize_filename};
+use crate::domain::upload_safety::{detect_image_magic, ensure_not_symlink, sanitize_filename};
 use crate::error::AppError;
 use crate::AppState;
 
@@ -16,6 +16,7 @@ pub async fn serve(
 ) -> Result<Response, AppError> {
     let safe_name = sanitize_filename(&filename)?;
     let full_path = state.config.uploads_dir().join(safe_name);
+    ensure_not_symlink(&full_path).await?;
 
     let bytes = match tokio::fs::read(&full_path).await {
         Ok(b) => b,

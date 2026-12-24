@@ -442,7 +442,17 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
                 </label>
                 <select
                   value={roomId}
-                  onChange={(e) => setRoomId(e.target.value)}
+                  onChange={(e) => {
+                    const nextRoomId = e.target.value;
+                    setRoomId(nextRoomId);
+                    if (
+                      fixtureId &&
+                      nextRoomId &&
+                      fixtures.find((fx) => fx.id === fixtureId)?.room_id !== nextRoomId
+                    ) {
+                      setFixtureId('');
+                    }
+                  }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
                 >
                   <option value="">None</option>
@@ -463,11 +473,13 @@ export function MaintenanceTaskModal({ task, onSaved, onClose }: MaintenanceTask
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 outline-none focus:border-amber-500 dark:border-slate-700 dark:bg-slate-950"
                 >
                   <option value="">None</option>
-                  {fixtures.map((fx) => (
-                    <option key={fx.id} value={fx.id}>
-                      {fx.name}
-                    </option>
-                  ))}
+                  {fixtures
+                    .filter((fx) => !roomId || fx.room_id === roomId)
+                    .map((fx) => (
+                      <option key={fx.id} value={fx.id}>
+                        {fx.name}
+                      </option>
+                    ))}
                 </select>
               </div>
             </>

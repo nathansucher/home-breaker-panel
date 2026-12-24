@@ -233,11 +233,15 @@ pub async fn update_channel(
     Json(payload): Json<UpsertNotificationChannelPayload>,
 ) -> Result<Json<NotificationChannelDto>, AppError> {
     let existing = fetch_channel_row(&state.pool, &id).await?;
+    let destination_changed = payload.endpoint_url.trim() != existing.endpoint_url
+        || payload.channel_type != existing.channel_type;
 
     let next_token = if payload.clear_auth_token {
         String::new()
     } else if !payload.auth_token.trim().is_empty() {
         payload.auth_token.trim().to_string()
+    } else if destination_changed {
+        String::new()
     } else {
         existing.auth_token
     };
@@ -246,6 +250,8 @@ pub async fn update_channel(
         String::new()
     } else if !payload.user_key.trim().is_empty() {
         payload.user_key.trim().to_string()
+    } else if destination_changed {
+        String::new()
     } else {
         existing.user_key
     };

@@ -62,7 +62,7 @@ impl AppState {
             .timeout(Duration::from_secs(10))
             .user_agent(concat!("home-ops/", env!("CARGO_PKG_VERSION")))
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .expect("failed to build notification HTTP client");
 
         Self {
             pool,

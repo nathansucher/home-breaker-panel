@@ -384,14 +384,20 @@ pub async fn delete(
     _session: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<OkResponse>, AppError> {
-    let panel = fetch_panel_row(&state.pool, &id).await?;
+    let _guard = state.backup_lock.lock().await;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let panel = sqlx::query_as::<_, PanelRow>("SELECT * FROM panels WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Panel '{id}' not found")))?;
 
     let upgrade_ref = sqlx::query_as::<_, CountRow>(
         "SELECT COUNT(*) AS count FROM panel_upgrades WHERE source_panel_id = ? OR target_panel_id = ?",
     )
     .bind(&id)
     .bind(&id)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
     if upgrade_ref.count > 0 {
         return Err(AppError::Conflict(
@@ -401,8 +407,9 @@ pub async fn delete(
 
     sqlx::query("DELETE FROM panels WHERE id = ?")
         .bind(&id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
 
     if let Some(photo) = panel.photo_path {
         cleanup_upload_if_unreferenced(&state.pool, &state.config.uploads_dir(), &photo).await;
@@ -417,6 +424,7 @@ pub async fn upload_photo(
     Path(id): Path<String>,
     multipart: Multipart,
 ) -> Result<Json<PanelDetailDto>, AppError> {
+    let bytes = extract_multipart_file(multipart, "file", MAX_UPLOAD_BYTES).await?;
     let _guard = state.backup_lock.lock().await;
     let panel = fetch_panel_row(&state.pool, &id).await?;
     if panel.status == "archived" {
@@ -425,7 +433,6 @@ pub async fn upload_photo(
         ));
     }
 
-    let bytes = extract_multipart_file(multipart, "file", MAX_UPLOAD_BYTES).await?;
     let filename = save_validated_image(&state.config.uploads_dir(), &bytes).await?;
     let now = Utc::now().to_rfc3339();
 

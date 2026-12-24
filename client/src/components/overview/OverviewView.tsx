@@ -24,6 +24,7 @@ import { formatCurrencyCents, formatDueBadge, todayIsoDate } from '../../utils/f
 import { CompleteTaskModal } from '../maintenance/CompleteTaskModal';
 
 interface OverviewViewProps {
+  readOnly?: boolean;
   onOpenMaintenance: (taskId?: string | null) => void;
   onOpenProject: (projectId?: string | null) => void;
   onOpenAsset: (assetId?: string | null) => void;
@@ -34,6 +35,7 @@ interface OverviewViewProps {
 }
 
 export function OverviewView({
+  readOnly = false,
   onOpenMaintenance,
   onOpenProject,
   onOpenAsset,
@@ -249,14 +251,16 @@ export function OverviewView({
                         )}
                       </div>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setCompletingTask(task)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-600/25 dark:text-emerald-400"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Done
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setCompletingTask(task)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-600/25 dark:text-emerald-400"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Done
+                      </button>
+                    )}
                   </div>
                 );
               })}
