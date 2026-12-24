@@ -53,12 +53,95 @@ export interface SearchFixtureHit {
   fixture_type: FixtureType;
 }
 
+export interface SearchMaintenanceHit {
+  id: string;
+  title: string;
+  category: string;
+  status: string;
+  next_due_date: string | null;
+  room_name: string | null;
+  panel_name: string | null;
+}
+
+export interface SearchProjectHit {
+  id: string;
+  title: string;
+  category: string;
+  status: string;
+  priority: string;
+  room_name: string | null;
+}
+
+export interface SearchAssetHit {
+  id: string;
+  name: string;
+  category: string;
+  status: string;
+  manufacturer: string;
+  model_number: string;
+  room_name: string | null;
+}
+
+export interface SearchRoomSpecHit {
+  id: string;
+  room_id: string;
+  room_name: string;
+  spec_type: string;
+  label: string;
+  brand: string;
+  color_name: string;
+  color_hex: string | null;
+}
+
+export interface SearchDocumentHit {
+  id: string;
+  title: string;
+  doc_type: string;
+  original_filename: string;
+  asset_name: string | null;
+}
+
+export interface SearchVendorHit {
+  id: string;
+  name: string;
+  trade: string;
+  phone: string;
+}
+
+export interface SearchSystemPinHit {
+  id: string;
+  floor_id: string;
+  floor_name: string;
+  room_name: string | null;
+  system_layer: string;
+  pin_type: string;
+  name: string;
+  is_emergency_shutoff: boolean;
+}
+
+export interface SearchConsumableHit {
+  id: string;
+  name: string;
+  category: string;
+  part_spec: string;
+  quantity_on_hand: number;
+  reorder_threshold: number;
+}
+
 export interface SearchResponse {
   panels: SearchPanelHit[];
   breakers: SearchBreakerHit[];
   accessories: SearchAccessoryHit[];
   rooms: SearchRoomHit[];
   fixtures: SearchFixtureHit[];
+  maintenance_tasks: SearchMaintenanceHit[];
+  projects: SearchProjectHit[];
+  assets: SearchAssetHit[];
+  room_specs: SearchRoomSpecHit[];
+  documents: SearchDocumentHit[];
+  vendors: SearchVendorHit[];
+  system_pins: SearchSystemPinHit[];
+  consumables: SearchConsumableHit[];
 }
 
 export interface BackupImportResponse {
@@ -72,6 +155,15 @@ export interface BackupImportResponse {
     fixtures: number;
     outlet_accessories?: number;
     upgrades: number;
+    maintenance_tasks?: number;
+    maintenance_logs?: number;
+    projects?: number;
+    assets?: number;
+    room_specs?: number;
+    vendors?: number;
+    documents?: number;
+    system_pins?: number;
+    consumables?: number;
     uploads_restored: number;
   };
 }

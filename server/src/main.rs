@@ -103,7 +103,34 @@ async fn main() -> ExitCode {
         }
     };
 
-    tracing::info!(%addr, data_dir = %config.data_dir.display(), "Home Breaker Panel server listening");
+    tracing::info!(%addr, data_dir = %config.data_dir.display(), "Home Ops server listening");
+
+    let digest_pool = state.pool.clone();
+    let digest_client = state.http_client.clone();
+    let digest_lock = state.digest_lock.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(15 * 60));
+        // Skip immediate tick on startup so startup stays fast and quiet.
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let summary = home_breaker_panel::domain::notifications::run_due_digests(
+                &digest_pool,
+                &digest_client,
+                &digest_lock,
+                false,
+            )
+            .await;
+            if summary.channels_sent > 0 || summary.channels_failed > 0 {
+                tracing::info!(
+                    sent = summary.channels_sent,
+                    failed = summary.channels_failed,
+                    skipped = summary.channels_skipped,
+                    "Completed scheduled notification digest run"
+                );
+            }
+        }
+    });
 
     let app = build_router(state);
     if let Err(err) = axum::serve(
@@ -254,28 +281,67 @@ async fn run_reset_password(
     let now = Utc::now().to_rfc3339();
 
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    sqlx::query(
-        r#"
-        INSERT INTO auth_user (id, username, password_hash, created_at, updated_at)
-        VALUES (1, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            username = excluded.username,
-            password_hash = excluded.password_hash,
-            updated_at = excluded.updated_at
-        "#,
+    let existing_household: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM household_users WHERE LOWER(username) = LOWER(?)",
     )
     .bind(&username)
-    .bind(&password_hash)
-    .bind(&now)
-    .bind(&now)
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
-    sqlx::query("DELETE FROM auth_sessions")
+    if let Some((hh_id,)) = existing_household {
+        sqlx::query(
+            "UPDATE household_users SET password_hash = ?, is_active = 1, updated_at = ? WHERE id = ?",
+        )
+        .bind(&password_hash)
+        .bind(&now)
+        .bind(&hh_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+
+        sqlx::query("DELETE FROM household_sessions WHERE user_id = ?")
+            .bind(&hh_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    } else {
+        let existing_owner: Option<(String,)> =
+            sqlx::query_as("SELECT username FROM auth_user WHERE id = 1")
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+        if let Some((owner_name,)) = existing_owner
+            && !owner_name.eq_ignore_ascii_case(&username)
+        {
+            return Err(format!(
+                "No user found named '{username}' (existing owner account is '{owner_name}')"
+            ));
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO auth_user (id, username, password_hash, created_at, updated_at)
+            VALUES (1, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                username = excluded.username,
+                password_hash = excluded.password_hash,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(&username)
+        .bind(&password_hash)
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        sqlx::query("DELETE FROM auth_sessions")
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
 
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(())

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-23
+
+### Added
+
+- Home Ops dashboard with Overview, overdue/upcoming maintenance, active project budgets, 60-day warranty alerts, low-stock consumables alerts, and stacked monthly/category Annual Spend Analytics.
+- Scheduled Maintenance with recurring interval/seasonal tasks, built-in templates, completion logs and photos, and `.ics` calendar export.
+- Home Improvement Projects tracker with checklists, expenses, budgets, permits, and progress photos.
+- Assets hub with Appliances & Assets, Room Specs (paint swatches/finishes), PDF/image Document Vault, Vendors directory, and Consumables & Parts inventory.
+- Multi-layer house map (`Plumbing`, `HVAC & Gas`, `Network`, `Safety` pins with emergency shutoff flags and photos), Printable Emergency Shutoff Sheet, unified Home Timeline, hash deep-links, and CSP-safe SVG QR labels.
+- Multi-user household RBAC (`admin`, `member`, `viewer`) and revocable read-only Emergency/Contractor share links (`#share=<token>`).
+- Outbound HTTP reminder notifications (`ntfy`, Pushover, Discord, Slack, generic webhook) with SSRF/DNS validation and a 15-minute scheduled digest runner.
+
+### Changed
+
+- Rebranded UI from Home Breaker Panel to **Home Ops** while preserving existing crate, binary, Docker image, and SQLite filenames.
+- Enforced role-based access control on all API endpoints, moved backup export/import to admin-only, and updated `reset-password` CLI to support household accounts safely.
+
 ## [1.1.4] - 2026-12-14
 
 ### Fixed

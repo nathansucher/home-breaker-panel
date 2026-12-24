@@ -19,13 +19,29 @@ use crate::domain::accessory_catalog::{
     find_catalog_item, outlet_expected_voltage, round_amps, MAX_ACCESSORIES_PER_OUTLET,
     MAX_ACCESSORY_AMPS, MAX_ACCESSORY_QUANTITY, MIN_ACCESSORY_AMPS, VALID_ACCESSORY_CATEGORIES,
 };
+use crate::domain::maintenance_schedule::{
+    validate_enum, validate_iso_date, VALID_ANCHOR_MODES, VALID_INTERVAL_UNITS,
+    VALID_MAINTENANCE_CATEGORIES, VALID_MAINTENANCE_STATUSES, VALID_PRIORITIES,
+    VALID_SCHEDULE_TYPES,
+};
+use crate::models::asset::{VALID_ASSET_CATEGORIES, VALID_ASSET_STATUSES, VALID_SPEC_TYPES};
+use crate::models::consumable::VALID_CONSUMABLE_CATEGORIES;
+use crate::models::document::VALID_DOC_TYPES;
+use crate::models::project::{
+    VALID_EXPENSE_STATUSES, VALID_EXPENSE_TYPES, VALID_PERMIT_STATUSES, VALID_PHOTO_STAGES,
+    VALID_PROJECT_CATEGORIES, VALID_PROJECT_STATUSES,
+};
+use crate::models::system_pin::{
+    pin_type_allowed_for_layer, VALID_PIN_TYPES, VALID_SYSTEM_LAYERS,
+};
+use crate::models::vendor::VALID_VENDOR_TRADES;
 use crate::domain::slot_validation::{
     validate_breaker_placement, validate_panel_config, BreakerPlacementInput,
     PanelValidationConfig, SlotClaim,
 };
 use crate::domain::upload_safety::{
-    detect_image_magic, ensure_not_symlink, sanitize_filename, validate_image_filename_extension,
-    write_bytes_safely, MAX_UPLOAD_BYTES,
+    detect_document_magic, ensure_not_symlink, sanitize_filename,
+    validate_document_filename_extension, write_bytes_safely, MAX_UPLOAD_BYTES,
 };
 use crate::domain::validation::{
     validate_checklist_json, validate_finite_coord, validate_hex_color, validate_max_len,
@@ -219,6 +235,222 @@ pub struct BackupUpgradeFixtureOverride {
     pub target_breaker_id: Option<String>,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupMaintenanceTask {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub category: String,
+    pub priority: String,
+    pub status: String,
+    pub schedule_type: String,
+    pub interval_value: Option<i64>,
+    pub interval_unit: Option<String>,
+    pub anchor_mode: String,
+    pub next_due_date: Option<String>,
+    pub last_completed_at: Option<String>,
+    pub estimated_minutes: Option<i64>,
+    pub estimated_cost_cents: Option<i64>,
+    pub consumables_notes: String,
+    pub floor_id: Option<String>,
+    pub room_id: Option<String>,
+    pub fixture_id: Option<String>,
+    pub panel_id: Option<String>,
+    #[serde(default)]
+    pub asset_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupMaintenanceLog {
+    pub id: String,
+    pub task_id: String,
+    pub completed_at: String,
+    pub performed_by: String,
+    pub actual_cost_cents: Option<i64>,
+    pub duration_minutes: Option<i64>,
+    pub notes: String,
+    pub photo_path: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupProject {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub category: String,
+    pub status: String,
+    pub priority: String,
+    pub budget_cents: Option<i64>,
+    pub target_start_date: Option<String>,
+    pub target_end_date: Option<String>,
+    pub completed_at: Option<String>,
+    pub contractor_name: String,
+    pub contractor_contact: String,
+    pub permit_number: String,
+    pub permit_status: String,
+    pub floor_id: Option<String>,
+    pub room_id: Option<String>,
+    pub panel_upgrade_id: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupProjectTask {
+    pub id: String,
+    pub project_id: String,
+    pub phase: String,
+    pub title: String,
+    pub is_completed: i64,
+    pub due_date: Option<String>,
+    pub completed_at: Option<String>,
+    pub sort_order: i64,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupProjectExpense {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub expense_type: String,
+    pub amount_cents: i64,
+    pub vendor: String,
+    pub incurred_date: Option<String>,
+    pub status: String,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupProjectPhoto {
+    pub id: String,
+    pub project_id: String,
+    pub stage: String,
+    pub caption: String,
+    pub file_path: String,
+    pub taken_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupAsset {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub status: String,
+    pub manufacturer: String,
+    pub model_number: String,
+    pub serial_number: String,
+    pub purchase_date: Option<String>,
+    pub install_date: Option<String>,
+    pub purchase_price_cents: Option<i64>,
+    pub warranty_expires_date: Option<String>,
+    pub expected_lifespan_years: Option<i64>,
+    pub photo_path: Option<String>,
+    pub floor_id: Option<String>,
+    pub room_id: Option<String>,
+    pub fixture_id: Option<String>,
+    pub panel_id: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupRoomSpec {
+    pub id: String,
+    pub room_id: String,
+    pub spec_type: String,
+    pub label: String,
+    pub brand: String,
+    pub color_name: String,
+    pub color_hex: Option<String>,
+    pub finish_or_sku: String,
+    pub dimensions_or_qty: String,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupVendor {
+    pub id: String,
+    pub name: String,
+    pub trade: String,
+    pub phone: String,
+    pub email: String,
+    pub website: String,
+    pub license_number: String,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupDocumentRecord {
+    pub id: String,
+    pub title: String,
+    pub doc_type: String,
+    pub file_path: String,
+    pub original_filename: String,
+    pub mime_type: String,
+    pub file_size_bytes: i64,
+    pub asset_id: Option<String>,
+    pub project_id: Option<String>,
+    pub room_id: Option<String>,
+    pub panel_id: Option<String>,
+    pub vendor_id: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupSystemPin {
+    pub id: String,
+    pub floor_id: String,
+    pub room_id: Option<String>,
+    pub asset_id: Option<String>,
+    pub system_layer: String,
+    pub pin_type: String,
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub is_emergency_shutoff: i64,
+    pub photo_path: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupConsumable {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub part_spec: String,
+    pub brand: String,
+    pub quantity_on_hand: i64,
+    pub reorder_threshold: i64,
+    pub unit_cost_cents: Option<i64>,
+    pub purchase_url: String,
+    pub asset_id: Option<String>,
+    pub maintenance_task_id: Option<String>,
+    pub room_id: Option<String>,
+    pub last_restocked_at: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupDocument {
     pub schema_version: u32,
@@ -238,6 +470,30 @@ pub struct BackupDocument {
     pub upgrade_circuit_mappings: Vec<BackupUpgradeMapping>,
     #[serde(default)]
     pub upgrade_fixture_overrides: Vec<BackupUpgradeFixtureOverride>,
+    #[serde(default)]
+    pub maintenance_tasks: Vec<BackupMaintenanceTask>,
+    #[serde(default)]
+    pub maintenance_logs: Vec<BackupMaintenanceLog>,
+    #[serde(default)]
+    pub projects: Vec<BackupProject>,
+    #[serde(default)]
+    pub project_tasks: Vec<BackupProjectTask>,
+    #[serde(default)]
+    pub project_expenses: Vec<BackupProjectExpense>,
+    #[serde(default)]
+    pub project_photos: Vec<BackupProjectPhoto>,
+    #[serde(default)]
+    pub assets: Vec<BackupAsset>,
+    #[serde(default)]
+    pub room_specs: Vec<BackupRoomSpec>,
+    #[serde(default)]
+    pub vendors: Vec<BackupVendor>,
+    #[serde(default)]
+    pub documents: Vec<BackupDocumentRecord>,
+    #[serde(default)]
+    pub system_pins: Vec<BackupSystemPin>,
+    #[serde(default)]
+    pub consumables: Vec<BackupConsumable>,
 }
 
 #[derive(Debug, Serialize)]
@@ -250,6 +506,15 @@ pub struct BackupCounts {
     pub fixtures: usize,
     pub outlet_accessories: usize,
     pub upgrades: usize,
+    pub maintenance_tasks: usize,
+    pub maintenance_logs: usize,
+    pub projects: usize,
+    pub assets: usize,
+    pub room_specs: usize,
+    pub vendors: usize,
+    pub documents: usize,
+    pub system_pins: usize,
+    pub consumables: usize,
     pub uploads_restored: usize,
 }
 
@@ -271,6 +536,7 @@ pub async fn export(
         )));
     }
 
+    let _guard = state.backup_lock.lock().await;
     let mut tx = state.pool.begin_with("BEGIN DEFERRED").await?;
 
     let doc = BackupDocument {
@@ -329,6 +595,62 @@ pub async fn export(
         )
         .fetch_all(&mut *tx)
         .await?,
+        maintenance_tasks: sqlx::query_as::<_, BackupMaintenanceTask>(
+            "SELECT * FROM maintenance_tasks ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        maintenance_logs: sqlx::query_as::<_, BackupMaintenanceLog>(
+            "SELECT * FROM maintenance_logs ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        projects: sqlx::query_as::<_, BackupProject>(
+            "SELECT * FROM projects ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        project_tasks: sqlx::query_as::<_, BackupProjectTask>(
+            "SELECT * FROM project_tasks ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        project_expenses: sqlx::query_as::<_, BackupProjectExpense>(
+            "SELECT * FROM project_expenses ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        project_photos: sqlx::query_as::<_, BackupProjectPhoto>(
+            "SELECT * FROM project_photos ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        assets: sqlx::query_as::<_, BackupAsset>("SELECT * FROM assets ORDER BY created_at ASC")
+            .fetch_all(&mut *tx)
+            .await?,
+        room_specs: sqlx::query_as::<_, BackupRoomSpec>(
+            "SELECT * FROM room_specs ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        vendors: sqlx::query_as::<_, BackupVendor>("SELECT * FROM vendors ORDER BY created_at ASC")
+            .fetch_all(&mut *tx)
+            .await?,
+        documents: sqlx::query_as::<_, BackupDocumentRecord>(
+            "SELECT * FROM documents ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        system_pins: sqlx::query_as::<_, BackupSystemPin>(
+            "SELECT * FROM system_pins ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        consumables: sqlx::query_as::<_, BackupConsumable>(
+            "SELECT * FROM consumables ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
     };
 
     tx.commit().await?;
@@ -365,6 +687,44 @@ pub async fn export(
     for f in &doc.floors {
         if let Some(ref bg) = f.background_image
             && let Ok(safe) = sanitize_filename(bg)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
+        }
+    }
+    for ml in &doc.maintenance_logs {
+        if let Some(ref photo) = ml.photo_path
+            && let Ok(safe) = sanitize_filename(photo)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
+        }
+    }
+    for pp in &doc.project_photos {
+        if let Ok(safe) = sanitize_filename(&pp.file_path)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
+        }
+    }
+    for a in &doc.assets {
+        if let Some(ref photo) = a.photo_path
+            && let Ok(safe) = sanitize_filename(photo)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
+        }
+    }
+    for d in &doc.documents {
+        if let Ok(safe) = sanitize_filename(&d.file_path)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
+        }
+    }
+    for sp in &doc.system_pins {
+        if let Some(ref photo) = sp.photo_path
+            && let Ok(safe) = sanitize_filename(photo)
             && seen.insert(safe.to_string())
         {
             filenames.push(safe.to_string());
@@ -452,6 +812,27 @@ pub async fn import(
             referenced_names.insert(bg.clone());
         }
     }
+    for ml in &doc.maintenance_logs {
+        if let Some(ref photo) = ml.photo_path {
+            referenced_names.insert(photo.clone());
+        }
+    }
+    for pp in &doc.project_photos {
+        referenced_names.insert(pp.file_path.clone());
+    }
+    for a in &doc.assets {
+        if let Some(ref photo) = a.photo_path {
+            referenced_names.insert(photo.clone());
+        }
+    }
+    for d in &doc.documents {
+        referenced_names.insert(d.file_path.clone());
+    }
+    for sp in &doc.system_pins {
+        if let Some(ref photo) = sp.photo_path {
+            referenced_names.insert(photo.clone());
+        }
+    }
     let filtered_uploads: Vec<(String, Vec<u8>)> = upload_files
         .into_iter()
         .filter(|(fname, _)| referenced_names.contains(fname))
@@ -532,6 +913,15 @@ pub async fn import(
             fixtures: doc.fixtures.len(),
             outlet_accessories: doc.outlet_accessories.len(),
             upgrades: doc.panel_upgrades.len(),
+            maintenance_tasks: doc.maintenance_tasks.len(),
+            maintenance_logs: doc.maintenance_logs.len(),
+            projects: doc.projects.len(),
+            assets: doc.assets.len(),
+            room_specs: doc.room_specs.len(),
+            vendors: doc.vendors.len(),
+            documents: doc.documents.len(),
+            system_pins: doc.system_pins.len(),
+            consumables: doc.consumables.len(),
             uploads_restored: filtered_uploads.len(),
         },
     }))
@@ -612,8 +1002,8 @@ fn parse_and_validate_backup_bytes(bytes: &[u8]) -> Result<BackupArchiveData, Ap
             if is_json {
                 backup_json = Some(buf);
             } else if let Some(safe) = upload_safe_name {
-                let detected = detect_image_magic(&buf)?;
-                validate_image_filename_extension(&safe, detected)?;
+                let detected = detect_document_magic(&buf)?;
+                validate_document_filename_extension(&safe, detected)?;
                 uploads.push((safe, buf));
             }
         }
@@ -649,6 +1039,23 @@ fn validate_backup_image_ref(name: &str, field: &str) -> Result<(), AppError> {
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
         return Err(AppError::BadRequest(format!(
             "Backup {field} must use a .png, .jpg, .jpeg, or .webp extension"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_backup_document_ref(name: &str, field: &str) -> Result<(), AppError> {
+    let safe = sanitize_filename(name).map_err(|_| {
+        AppError::BadRequest(format!("Backup contains invalid {field} filename"))
+    })?;
+    let ext = std::path::Path::new(safe)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "pdf" | "png" | "jpg" | "jpeg" | "webp") {
+        return Err(AppError::BadRequest(format!(
+            "Backup {field} must use a .pdf, .png, .jpg, .jpeg, or .webp extension"
         )));
     }
     Ok(())
@@ -926,6 +1333,7 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
 
     // Validate fixtures: active panel links, room-floor match, and acyclic GFCI chains
     let mut fixture_types: HashMap<&str, &str> = HashMap::new();
+    let mut fixture_locations: HashMap<&str, (&str, Option<&str>)> = HashMap::new();
     let gfci_parent: HashMap<&str, Option<&str>> = doc
         .fixtures
         .iter()
@@ -942,6 +1350,10 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
                 fx.id
             )));
         }
+        fixture_locations.insert(
+            fx.id.as_str(),
+            (fx.floor_id.as_str(), fx.room_id.as_deref()),
+        );
         if !floor_ids.contains(fx.floor_id.as_str()) {
             return Err(AppError::BadRequest(format!(
                 "Fixture '{}' references missing floor '{}'",
@@ -1151,6 +1563,494 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         }
     }
 
+    // Validate maintenance tasks & logs
+    let mut seen_maint_ids: HashSet<&str> = HashSet::new();
+    for t in &doc.maintenance_tasks {
+        validate_backup_id_no_ctrl(&t.id, "maintenance task ID")?;
+        if !seen_maint_ids.insert(t.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate maintenance task ID '{}' in backup",
+                t.id
+            )));
+        }
+        if t.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Maintenance task '{}' has an empty title",
+                t.id
+            )));
+        }
+        validate_max_len(t.title.trim(), MAX_NAME_LEN, "Maintenance task title")?;
+        validate_max_len(&t.description, MAX_NOTES_LEN, "Maintenance task description")?;
+        validate_max_len(&t.consumables_notes, MAX_NOTES_LEN, "Consumables notes")?;
+        validate_enum(&t.category, VALID_MAINTENANCE_CATEGORIES, "category")?;
+        validate_enum(&t.priority, VALID_PRIORITIES, "priority")?;
+        validate_enum(&t.status, VALID_MAINTENANCE_STATUSES, "status")?;
+        validate_enum(&t.schedule_type, VALID_SCHEDULE_TYPES, "schedule_type")?;
+        validate_enum(&t.anchor_mode, VALID_ANCHOR_MODES, "anchor_mode")?;
+        if t.schedule_type != "one_time" {
+            let Some(val) = t.interval_value else {
+                return Err(AppError::BadRequest(format!(
+                    "Maintenance task '{}' is missing interval_value",
+                    t.id
+                )));
+            };
+            if !(1..=3_650).contains(&val) {
+                return Err(AppError::BadRequest(format!(
+                    "Maintenance task '{}' has invalid interval_value {}",
+                    t.id, val
+                )));
+            }
+            let Some(ref unit) = t.interval_unit else {
+                return Err(AppError::BadRequest(format!(
+                    "Maintenance task '{}' is missing interval_unit",
+                    t.id
+                )));
+            };
+            validate_enum(unit, VALID_INTERVAL_UNITS, "interval_unit")?;
+        }
+        if let Some(ref due) = t.next_due_date
+            && !due.trim().is_empty()
+        {
+            validate_iso_date(due, "next_due_date")?;
+        }
+    }
+    let mut seen_maint_log_ids: HashSet<&str> = HashSet::new();
+    for ml in &doc.maintenance_logs {
+        validate_backup_id_no_ctrl(&ml.id, "maintenance log ID")?;
+        if !seen_maint_log_ids.insert(ml.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate maintenance log ID '{}' in backup",
+                ml.id
+            )));
+        }
+        if !seen_maint_ids.contains(ml.task_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Maintenance log '{}' references missing task '{}'",
+                ml.id, ml.task_id
+            )));
+        }
+        validate_max_len(&ml.performed_by, MAX_NAME_LEN, "performed_by")?;
+        validate_max_len(&ml.notes, MAX_NOTES_LEN, "Maintenance log notes")?;
+        if let Some(ref photo) = ml.photo_path {
+            validate_backup_image_ref(photo, "maintenance photo_path")?;
+        }
+    }
+
+    // Validate projects, tasks, expenses & photos
+    let mut seen_proj_ids: HashSet<&str> = HashSet::new();
+    for pr in &doc.projects {
+        validate_backup_id_no_ctrl(&pr.id, "project ID")?;
+        if !seen_proj_ids.insert(pr.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate project ID '{}' in backup",
+                pr.id
+            )));
+        }
+        if pr.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Project '{}' has an empty title",
+                pr.id
+            )));
+        }
+        validate_max_len(pr.title.trim(), MAX_NAME_LEN, "Project title")?;
+        validate_max_len(&pr.description, MAX_NOTES_LEN, "Project description")?;
+        validate_max_len(&pr.contractor_name, MAX_NAME_LEN, "Contractor name")?;
+        validate_max_len(&pr.contractor_contact, MAX_NAME_LEN, "Contractor contact")?;
+        validate_max_len(&pr.permit_number, MAX_NAME_LEN, "Permit number")?;
+        validate_max_len(&pr.notes, MAX_NOTES_LEN, "Project notes")?;
+        validate_enum(&pr.category, VALID_PROJECT_CATEGORIES, "category")?;
+        validate_enum(&pr.status, VALID_PROJECT_STATUSES, "status")?;
+        validate_enum(&pr.priority, VALID_PRIORITIES, "priority")?;
+        validate_enum(&pr.permit_status, VALID_PERMIT_STATUSES, "permit_status")?;
+        if let Some(ref d) = pr.target_start_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "target_start_date")?;
+        }
+        if let Some(ref d) = pr.target_end_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "target_end_date")?;
+        }
+    }
+    for pt in &doc.project_tasks {
+        validate_backup_id_no_ctrl(&pt.id, "project task ID")?;
+        if !seen_proj_ids.contains(pt.project_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Project task '{}' references missing project '{}'",
+                pt.id, pt.project_id
+            )));
+        }
+        if pt.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Project task '{}' has an empty title",
+                pt.id
+            )));
+        }
+        validate_max_len(pt.title.trim(), MAX_NAME_LEN, "Project task title")?;
+        validate_max_len(&pt.phase, MAX_NAME_LEN, "Phase")?;
+        validate_max_len(&pt.notes, MAX_NOTES_LEN, "Project task notes")?;
+        if let Some(ref d) = pt.due_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "due_date")?;
+        }
+    }
+    for pe in &doc.project_expenses {
+        validate_backup_id_no_ctrl(&pe.id, "project expense ID")?;
+        if !seen_proj_ids.contains(pe.project_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Project expense '{}' references missing project '{}'",
+                pe.id, pe.project_id
+            )));
+        }
+        if pe.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Project expense '{}' has an empty title",
+                pe.id
+            )));
+        }
+        validate_max_len(pe.title.trim(), MAX_NAME_LEN, "Project expense title")?;
+        validate_max_len(&pe.vendor, MAX_NAME_LEN, "Vendor")?;
+        validate_max_len(&pe.notes, MAX_NOTES_LEN, "Project expense notes")?;
+        validate_enum(&pe.expense_type, VALID_EXPENSE_TYPES, "expense_type")?;
+        validate_enum(&pe.status, VALID_EXPENSE_STATUSES, "status")?;
+        if let Some(ref d) = pe.incurred_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "incurred_date")?;
+        }
+    }
+    for pp in &doc.project_photos {
+        validate_backup_id_no_ctrl(&pp.id, "project photo ID")?;
+        if !seen_proj_ids.contains(pp.project_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Project photo '{}' references missing project '{}'",
+                pp.id, pp.project_id
+            )));
+        }
+        validate_enum(&pp.stage, VALID_PHOTO_STAGES, "stage")?;
+        validate_max_len(&pp.caption, MAX_NAME_LEN, "Project photo caption")?;
+        if let Some(ref d) = pp.taken_at
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "taken_at")?;
+        }
+        validate_backup_image_ref(&pp.file_path, "project photo file_path")?;
+    }
+
+    // Validate assets, room specs, vendors & documents
+    let mut seen_asset_ids: HashSet<&str> = HashSet::new();
+    for a in &doc.assets {
+        validate_backup_id_no_ctrl(&a.id, "asset ID")?;
+        if !seen_asset_ids.insert(a.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate asset ID '{}' in backup",
+                a.id
+            )));
+        }
+        if a.name.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Asset '{}' has an empty name",
+                a.id
+            )));
+        }
+        validate_max_len(a.name.trim(), MAX_NAME_LEN, "Asset name")?;
+        validate_max_len(&a.manufacturer, MAX_NAME_LEN, "Manufacturer")?;
+        validate_max_len(&a.model_number, MAX_NAME_LEN, "Model number")?;
+        validate_max_len(&a.serial_number, MAX_NAME_LEN, "Serial number")?;
+        validate_max_len(&a.notes, MAX_NOTES_LEN, "Asset notes")?;
+        validate_enum(&a.category, VALID_ASSET_CATEGORIES, "category")?;
+        validate_enum(&a.status, VALID_ASSET_STATUSES, "status")?;
+        if let Some(ref d) = a.purchase_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "purchase_date")?;
+        }
+        if let Some(ref d) = a.install_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "install_date")?;
+        }
+        if let Some(ref d) = a.warranty_expires_date
+            && !d.trim().is_empty()
+        {
+            validate_iso_date(d, "warranty_expires_date")?;
+        }
+        if let Some(years) = a.expected_lifespan_years
+            && !(1..=200).contains(&years)
+        {
+            return Err(AppError::BadRequest(format!(
+                "Asset '{}' has invalid expected_lifespan_years {}",
+                a.id, years
+            )));
+        }
+        if let Some(ref fid) = a.floor_id
+            && !floor_ids.contains(fid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "Asset '{}' references missing floor '{}'",
+                a.id, fid
+            )));
+        }
+        if let Some(ref rid) = a.room_id {
+            let Some(&r_floor) = room_floors.get(rid.as_str()) else {
+                return Err(AppError::BadRequest(format!(
+                    "Asset '{}' references missing room '{}'",
+                    a.id, rid
+                )));
+            };
+            if let Some(ref fid) = a.floor_id
+                && fid.as_str() != r_floor
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Asset '{}' room '{}' does not belong to floor '{}'",
+                    a.id, rid, fid
+                )));
+            }
+        }
+        if let Some(ref fxid) = a.fixture_id {
+            let Some(&(fx_floor, fx_room)) = fixture_locations.get(fxid.as_str()) else {
+                return Err(AppError::BadRequest(format!(
+                    "Asset '{}' references missing fixture '{}'",
+                    a.id, fxid
+                )));
+            };
+            if let Some(ref fid) = a.floor_id
+                && fid.as_str() != fx_floor
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Asset '{}' fixture '{}' does not belong to floor '{}'",
+                    a.id, fxid, fid
+                )));
+            }
+            if let Some(fx_rid) = fx_room
+                && let Some(ref rid) = a.room_id
+                && rid.as_str() != fx_rid
+            {
+                return Err(AppError::BadRequest(format!(
+                    "Asset '{}' fixture '{}' does not belong to room '{}'",
+                    a.id, fxid, rid
+                )));
+            }
+        }
+        if let Some(ref photo) = a.photo_path {
+            validate_backup_image_ref(photo, "asset photo_path")?;
+        }
+    }
+    for rs in &doc.room_specs {
+        validate_backup_id_no_ctrl(&rs.id, "room spec ID")?;
+        if !room_floors.contains_key(rs.room_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Room spec '{}' references missing room '{}'",
+                rs.id, rs.room_id
+            )));
+        }
+        if rs.label.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Room spec '{}' has an empty label",
+                rs.id
+            )));
+        }
+        validate_max_len(rs.label.trim(), MAX_NAME_LEN, "Spec label")?;
+        validate_max_len(&rs.brand, MAX_NAME_LEN, "Brand")?;
+        validate_max_len(&rs.color_name, MAX_NAME_LEN, "Color name")?;
+        validate_max_len(&rs.finish_or_sku, MAX_NAME_LEN, "Finish/SKU")?;
+        validate_max_len(&rs.dimensions_or_qty, MAX_NAME_LEN, "Dimensions/quantity")?;
+        validate_max_len(&rs.notes, MAX_NOTES_LEN, "Room spec notes")?;
+        validate_enum(&rs.spec_type, VALID_SPEC_TYPES, "spec_type")?;
+        if let Some(ref hex) = rs.color_hex
+            && !hex.trim().is_empty()
+        {
+            validate_hex_color(hex)?;
+        }
+    }
+    for v in &doc.vendors {
+        validate_backup_id_no_ctrl(&v.id, "vendor ID")?;
+        if v.name.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Vendor '{}' has an empty name",
+                v.id
+            )));
+        }
+        validate_max_len(v.name.trim(), MAX_NAME_LEN, "Vendor name")?;
+        validate_max_len(&v.phone, MAX_NAME_LEN, "Phone")?;
+        validate_max_len(&v.email, MAX_NAME_LEN, "Email")?;
+        validate_max_len(&v.website, MAX_NAME_LEN, "Website")?;
+        validate_max_len(&v.license_number, MAX_NAME_LEN, "License number")?;
+        validate_max_len(&v.notes, MAX_NOTES_LEN, "Vendor notes")?;
+        validate_enum(&v.trade, VALID_VENDOR_TRADES, "trade")?;
+    }
+    for d in &doc.documents {
+        validate_backup_id_no_ctrl(&d.id, "document ID")?;
+        if d.title.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Document '{}' has an empty title",
+                d.id
+            )));
+        }
+        validate_max_len(d.title.trim(), MAX_NAME_LEN, "Document title")?;
+        validate_max_len(&d.original_filename, MAX_NAME_LEN, "Original filename")?;
+        validate_max_len(&d.notes, MAX_NOTES_LEN, "Document notes")?;
+        validate_enum(&d.doc_type, VALID_DOC_TYPES, "doc_type")?;
+        validate_backup_document_ref(&d.file_path, "document file_path")?;
+    }
+
+    // Validate system pins
+    let mut seen_pin_ids: HashSet<&str> = HashSet::new();
+    for sp in &doc.system_pins {
+        validate_backup_id_no_ctrl(&sp.id, "system pin ID")?;
+        if !seen_pin_ids.insert(sp.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate system pin ID '{}' in backup",
+                sp.id
+            )));
+        }
+        if !floor_ids.contains(sp.floor_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' references missing floor '{}'",
+                sp.id, sp.floor_id
+            )));
+        }
+        if let Some(ref rid) = sp.room_id {
+            let Some(&r_floor) = room_floors.get(rid.as_str()) else {
+                return Err(AppError::BadRequest(format!(
+                    "System pin '{}' references missing room '{}'",
+                    sp.id, rid
+                )));
+            };
+            if r_floor != sp.floor_id {
+                return Err(AppError::BadRequest(format!(
+                    "System pin '{}' room '{}' does not belong to floor '{}'",
+                    sp.id, rid, sp.floor_id
+                )));
+            }
+        }
+        if let Some(ref aid) = sp.asset_id
+            && !seen_asset_ids.contains(aid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' references missing asset '{}'",
+                sp.id, aid
+            )));
+        }
+        if sp.is_emergency_shutoff != 0 && sp.is_emergency_shutoff != 1 {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' has invalid is_emergency_shutoff flag {}",
+                sp.id, sp.is_emergency_shutoff
+            )));
+        }
+        if sp.name.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' has an empty name",
+                sp.id
+            )));
+        }
+        validate_max_len(&sp.name, MAX_NAME_LEN, "System pin name")?;
+        validate_max_len(&sp.notes, MAX_NOTES_LEN, "System pin notes")?;
+        validate_enum(&sp.system_layer, VALID_SYSTEM_LAYERS, "system_layer")?;
+        validate_enum(&sp.pin_type, VALID_PIN_TYPES, "pin_type")?;
+        if !pin_type_allowed_for_layer(&sp.system_layer, &sp.pin_type) {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' has pin_type '{}' incompatible with layer '{}'",
+                sp.id, sp.pin_type, sp.system_layer
+            )));
+        }
+        validate_finite_coord(sp.x, "System pin x")?;
+        validate_finite_coord(sp.y, "System pin y")?;
+        if let Some(ref photo) = sp.photo_path {
+            validate_backup_image_ref(photo, "system pin photo_path")?;
+        }
+    }
+
+    // Validate consumables
+    let mut seen_consumable_ids: HashSet<&str> = HashSet::new();
+    for c in &doc.consumables {
+        validate_backup_id_no_ctrl(&c.id, "consumable ID")?;
+        if !seen_consumable_ids.insert(c.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate consumable ID '{}' in backup",
+                c.id
+            )));
+        }
+        if c.name.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' has an empty name",
+                c.id
+            )));
+        }
+        validate_max_len(&c.name, MAX_NAME_LEN, "Consumable name")?;
+        validate_enum(&c.category, VALID_CONSUMABLE_CATEGORIES, "consumable category")?;
+        validate_max_len(&c.part_spec, MAX_NAME_LEN, "Consumable part_spec")?;
+        validate_max_len(&c.brand, MAX_NAME_LEN, "Consumable brand")?;
+        validate_max_len(&c.notes, MAX_NOTES_LEN, "Consumable notes")?;
+        if !(0..=1_000_000).contains(&c.quantity_on_hand) {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' has invalid quantity_on_hand",
+                c.id
+            )));
+        }
+        if !(0..=1_000_000).contains(&c.reorder_threshold) {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' has invalid reorder_threshold",
+                c.id
+            )));
+        }
+        if let Some(cost) = c.unit_cost_cents
+            && !(0..=100_000_000).contains(&cost)
+        {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' has invalid unit_cost_cents",
+                c.id
+            )));
+        }
+        if !c.purchase_url.trim().is_empty() {
+            validate_max_len(&c.purchase_url, 500, "Consumable purchase_url")?;
+            let parsed = reqwest::Url::parse(c.purchase_url.trim()).map_err(|_| {
+                AppError::BadRequest(format!("Consumable '{}' has invalid purchase_url", c.id))
+            })?;
+            if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                return Err(AppError::BadRequest(format!(
+                    "Consumable '{}' purchase_url must use http or https",
+                    c.id
+                )));
+            }
+        }
+        if let Some(ref aid) = c.asset_id
+            && !seen_asset_ids.contains(aid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' references missing asset '{}'",
+                c.id, aid
+            )));
+        }
+        if let Some(ref mid) = c.maintenance_task_id
+            && !seen_maint_ids.contains(mid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' references missing maintenance task '{}'",
+                c.id, mid
+            )));
+        }
+        if let Some(ref rid) = c.room_id
+            && !room_floors.contains_key(rid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' references missing room '{}'",
+                c.id, rid
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_backup_id_no_ctrl(id: &str, field: &str) -> Result<(), AppError> {
+    if id.is_empty() || id.chars().any(char::is_control) {
+        return Err(AppError::BadRequest(format!(
+            "Backup contains invalid {field}"
+        )));
+    }
     Ok(())
 }
 
@@ -1167,8 +2067,20 @@ async fn apply_backup_inside_tx(
     conn: &mut SqliteConnection,
     doc: &BackupDocument,
 ) -> Result<(), AppError> {
-    // Delete domain tables in reverse dependency order (keep auth_user and auth_sessions)
+    // Delete domain tables in reverse dependency order (keep auth, household users, share links, and notification channels)
     for stmt in [
+        "DELETE FROM consumables",
+        "DELETE FROM system_pins",
+        "DELETE FROM documents",
+        "DELETE FROM vendors",
+        "DELETE FROM room_specs",
+        "DELETE FROM project_photos",
+        "DELETE FROM project_expenses",
+        "DELETE FROM project_tasks",
+        "DELETE FROM projects",
+        "DELETE FROM maintenance_logs",
+        "DELETE FROM maintenance_tasks",
+        "DELETE FROM assets",
         "DELETE FROM upgrade_fixture_overrides",
         "DELETE FROM upgrade_circuit_mappings",
         "DELETE FROM panel_upgrades",
@@ -1496,6 +2408,364 @@ async fn apply_backup_inside_tx(
         .execute(&mut *conn)
         .await
         .map_err(|e| map_backup_db_err("Fixture override row", e))?;
+    }
+
+    // 6. Assets (must precede maintenance_tasks & documents)
+    for a in &doc.assets {
+        sqlx::query(
+            r#"
+            INSERT INTO assets (
+                id, name, category, status, manufacturer, model_number, serial_number,
+                purchase_date, install_date, purchase_price_cents, warranty_expires_date,
+                expected_lifespan_years, photo_path, floor_id, room_id, fixture_id,
+                panel_id, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&a.id)
+        .bind(&a.name)
+        .bind(&a.category)
+        .bind(&a.status)
+        .bind(&a.manufacturer)
+        .bind(&a.model_number)
+        .bind(&a.serial_number)
+        .bind(a.purchase_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(a.install_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(a.purchase_price_cents)
+        .bind(a.warranty_expires_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(a.expected_lifespan_years)
+        .bind(&a.photo_path)
+        .bind(&a.floor_id)
+        .bind(&a.room_id)
+        .bind(&a.fixture_id)
+        .bind(&a.panel_id)
+        .bind(&a.notes)
+        .bind(&a.created_at)
+        .bind(&a.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Asset row", e))?;
+    }
+
+    // 7. Maintenance tasks & logs
+    for t in &doc.maintenance_tasks {
+        sqlx::query(
+            r#"
+            INSERT INTO maintenance_tasks (
+                id, title, description, category, priority, status,
+                schedule_type, interval_value, interval_unit, anchor_mode,
+                next_due_date, last_completed_at, estimated_minutes,
+                estimated_cost_cents, consumables_notes, floor_id, room_id,
+                fixture_id, panel_id, asset_id, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&t.id)
+        .bind(&t.title)
+        .bind(&t.description)
+        .bind(&t.category)
+        .bind(&t.priority)
+        .bind(&t.status)
+        .bind(&t.schedule_type)
+        .bind(t.interval_value)
+        .bind(&t.interval_unit)
+        .bind(&t.anchor_mode)
+        .bind(t.next_due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(t.last_completed_at.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(t.estimated_minutes)
+        .bind(t.estimated_cost_cents)
+        .bind(&t.consumables_notes)
+        .bind(&t.floor_id)
+        .bind(&t.room_id)
+        .bind(&t.fixture_id)
+        .bind(&t.panel_id)
+        .bind(&t.asset_id)
+        .bind(&t.created_at)
+        .bind(&t.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Maintenance task row", e))?;
+    }
+
+    for ml in &doc.maintenance_logs {
+        sqlx::query(
+            r#"
+            INSERT INTO maintenance_logs (
+                id, task_id, completed_at, performed_by, actual_cost_cents,
+                duration_minutes, notes, photo_path, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&ml.id)
+        .bind(&ml.task_id)
+        .bind(&ml.completed_at)
+        .bind(&ml.performed_by)
+        .bind(ml.actual_cost_cents)
+        .bind(ml.duration_minutes)
+        .bind(&ml.notes)
+        .bind(&ml.photo_path)
+        .bind(&ml.created_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Maintenance log row", e))?;
+    }
+
+    // 7. Projects, tasks, expenses & photos
+    for pr in &doc.projects {
+        sqlx::query(
+            r#"
+            INSERT INTO projects (
+                id, title, description, category, status, priority,
+                budget_cents, target_start_date, target_end_date, completed_at,
+                contractor_name, contractor_contact, permit_number, permit_status,
+                floor_id, room_id, panel_upgrade_id, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&pr.id)
+        .bind(&pr.title)
+        .bind(&pr.description)
+        .bind(&pr.category)
+        .bind(&pr.status)
+        .bind(&pr.priority)
+        .bind(pr.budget_cents)
+        .bind(pr.target_start_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(pr.target_end_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(pr.completed_at.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(&pr.contractor_name)
+        .bind(&pr.contractor_contact)
+        .bind(&pr.permit_number)
+        .bind(&pr.permit_status)
+        .bind(&pr.floor_id)
+        .bind(&pr.room_id)
+        .bind(&pr.panel_upgrade_id)
+        .bind(&pr.notes)
+        .bind(&pr.created_at)
+        .bind(&pr.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Project row", e))?;
+    }
+
+    for pt in &doc.project_tasks {
+        sqlx::query(
+            r#"
+            INSERT INTO project_tasks (
+                id, project_id, phase, title, is_completed, due_date,
+                completed_at, sort_order, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&pt.id)
+        .bind(&pt.project_id)
+        .bind(&pt.phase)
+        .bind(&pt.title)
+        .bind(pt.is_completed)
+        .bind(pt.due_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(pt.completed_at.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(pt.sort_order)
+        .bind(&pt.notes)
+        .bind(&pt.created_at)
+        .bind(&pt.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Project task row", e))?;
+    }
+
+    for pe in &doc.project_expenses {
+        sqlx::query(
+            r#"
+            INSERT INTO project_expenses (
+                id, project_id, title, expense_type, amount_cents, vendor,
+                incurred_date, status, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&pe.id)
+        .bind(&pe.project_id)
+        .bind(&pe.title)
+        .bind(&pe.expense_type)
+        .bind(pe.amount_cents)
+        .bind(&pe.vendor)
+        .bind(pe.incurred_date.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(&pe.status)
+        .bind(&pe.notes)
+        .bind(&pe.created_at)
+        .bind(&pe.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Project expense row", e))?;
+    }
+
+    for pp in &doc.project_photos {
+        sqlx::query(
+            r#"
+            INSERT INTO project_photos (
+                id, project_id, stage, caption, file_path, taken_at, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&pp.id)
+        .bind(&pp.project_id)
+        .bind(&pp.stage)
+        .bind(&pp.caption)
+        .bind(&pp.file_path)
+        .bind(&pp.taken_at)
+        .bind(&pp.created_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Project photo row", e))?;
+    }
+
+    // 8. Room specs, vendors & documents
+    for rs in &doc.room_specs {
+        sqlx::query(
+            r#"
+            INSERT INTO room_specs (
+                id, room_id, spec_type, label, brand, color_name, color_hex,
+                finish_or_sku, dimensions_or_qty, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&rs.id)
+        .bind(&rs.room_id)
+        .bind(&rs.spec_type)
+        .bind(&rs.label)
+        .bind(&rs.brand)
+        .bind(&rs.color_name)
+        .bind(rs.color_hex.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(&rs.finish_or_sku)
+        .bind(&rs.dimensions_or_qty)
+        .bind(&rs.notes)
+        .bind(&rs.created_at)
+        .bind(&rs.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Room spec row", e))?;
+    }
+
+    for v in &doc.vendors {
+        sqlx::query(
+            r#"
+            INSERT INTO vendors (
+                id, name, trade, phone, email, website, license_number, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&v.id)
+        .bind(&v.name)
+        .bind(&v.trade)
+        .bind(&v.phone)
+        .bind(&v.email)
+        .bind(&v.website)
+        .bind(&v.license_number)
+        .bind(&v.notes)
+        .bind(&v.created_at)
+        .bind(&v.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Vendor row", e))?;
+    }
+
+    for d in &doc.documents {
+        sqlx::query(
+            r#"
+            INSERT INTO documents (
+                id, title, doc_type, file_path, original_filename, mime_type,
+                file_size_bytes, asset_id, project_id, room_id, panel_id,
+                vendor_id, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&d.id)
+        .bind(&d.title)
+        .bind(&d.doc_type)
+        .bind(&d.file_path)
+        .bind(&d.original_filename)
+        .bind(&d.mime_type)
+        .bind(d.file_size_bytes)
+        .bind(&d.asset_id)
+        .bind(&d.project_id)
+        .bind(&d.room_id)
+        .bind(&d.panel_id)
+        .bind(&d.vendor_id)
+        .bind(&d.notes)
+        .bind(&d.created_at)
+        .bind(&d.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Document row", e))?;
+    }
+
+    for sp in &doc.system_pins {
+        sqlx::query(
+            r#"
+            INSERT INTO system_pins (
+                id, floor_id, room_id, asset_id, system_layer, pin_type,
+                name, x, y, is_emergency_shutoff, photo_path, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&sp.id)
+        .bind(&sp.floor_id)
+        .bind(&sp.room_id)
+        .bind(&sp.asset_id)
+        .bind(&sp.system_layer)
+        .bind(&sp.pin_type)
+        .bind(&sp.name)
+        .bind(sp.x)
+        .bind(sp.y)
+        .bind(sp.is_emergency_shutoff)
+        .bind(&sp.photo_path)
+        .bind(&sp.notes)
+        .bind(&sp.created_at)
+        .bind(&sp.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("System pin row", e))?;
+    }
+
+    for c in &doc.consumables {
+        sqlx::query(
+            r#"
+            INSERT INTO consumables (
+                id, name, category, part_spec, brand, quantity_on_hand, reorder_threshold,
+                unit_cost_cents, purchase_url, asset_id, maintenance_task_id, room_id,
+                last_restocked_at, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&c.id)
+        .bind(&c.name)
+        .bind(&c.category)
+        .bind(&c.part_spec)
+        .bind(&c.brand)
+        .bind(c.quantity_on_hand)
+        .bind(c.reorder_threshold)
+        .bind(c.unit_cost_cents)
+        .bind(&c.purchase_url)
+        .bind(&c.asset_id)
+        .bind(&c.maintenance_task_id)
+        .bind(&c.room_id)
+        .bind(c.last_restocked_at.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(&c.notes)
+        .bind(&c.created_at)
+        .bind(&c.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Consumable row", e))?;
     }
 
     Ok(())

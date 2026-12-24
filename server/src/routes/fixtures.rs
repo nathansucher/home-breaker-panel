@@ -236,6 +236,23 @@ pub async fn update(
     .execute(&mut *tx)
     .await?;
 
+    if room_id != existing.room_id {
+        sqlx::query("UPDATE assets SET room_id = ?, updated_at = ? WHERE fixture_id = ?")
+            .bind(&room_id)
+            .bind(&now)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE maintenance_tasks SET room_id = ?, updated_at = ? WHERE fixture_id = ?",
+        )
+        .bind(&room_id)
+        .bind(&now)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
     tx.commit().await?;
 
     let dto = fetch_fixture_dto(&state.pool, &id).await?;
