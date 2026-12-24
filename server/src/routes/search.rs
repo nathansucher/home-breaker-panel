@@ -98,6 +98,89 @@ pub struct SearchFixtureHit {
     pub fixture_type: String,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchMaintenanceHit {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub status: String,
+    pub next_due_date: Option<String>,
+    pub room_name: Option<String>,
+    pub panel_name: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchProjectHit {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub status: String,
+    pub priority: String,
+    pub room_name: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchAssetHit {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub status: String,
+    pub manufacturer: String,
+    pub model_number: String,
+    pub room_name: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchRoomSpecHit {
+    pub id: String,
+    pub room_id: String,
+    pub room_name: String,
+    pub spec_type: String,
+    pub label: String,
+    pub brand: String,
+    pub color_name: String,
+    pub color_hex: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchDocumentHit {
+    pub id: String,
+    pub title: String,
+    pub doc_type: String,
+    pub original_filename: String,
+    pub asset_name: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchVendorHit {
+    pub id: String,
+    pub name: String,
+    pub trade: String,
+    pub phone: String,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchSystemPinHit {
+    pub id: String,
+    pub floor_id: String,
+    pub floor_name: String,
+    pub room_name: Option<String>,
+    pub system_layer: String,
+    pub pin_type: String,
+    pub name: String,
+    pub is_emergency_shutoff: bool,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchConsumableHit {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub part_spec: String,
+    pub quantity_on_hand: i64,
+    pub reorder_threshold: i64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct SearchResponse {
     pub panels: Vec<SearchPanelHit>,
@@ -105,6 +188,14 @@ pub struct SearchResponse {
     pub accessories: Vec<SearchAccessoryHit>,
     pub rooms: Vec<SearchRoomHit>,
     pub fixtures: Vec<SearchFixtureHit>,
+    pub maintenance_tasks: Vec<SearchMaintenanceHit>,
+    pub projects: Vec<SearchProjectHit>,
+    pub assets: Vec<SearchAssetHit>,
+    pub room_specs: Vec<SearchRoomSpecHit>,
+    pub documents: Vec<SearchDocumentHit>,
+    pub vendors: Vec<SearchVendorHit>,
+    pub system_pins: Vec<SearchSystemPinHit>,
+    pub consumables: Vec<SearchConsumableHit>,
 }
 
 #[derive(Debug, FromRow)]
@@ -127,6 +218,14 @@ pub async fn search(
             accessories: Vec::new(),
             rooms: Vec::new(),
             fixtures: Vec::new(),
+            maintenance_tasks: Vec::new(),
+            projects: Vec::new(),
+            assets: Vec::new(),
+            room_specs: Vec::new(),
+            documents: Vec::new(),
+            vendors: Vec::new(),
+            system_pins: Vec::new(),
+            consumables: Vec::new(),
         }));
     }
     if trimmed.len() > 200 {
@@ -334,11 +433,197 @@ pub async fn search(
         })
         .collect();
 
+    let maintenance_tasks = sqlx::query_as::<_, SearchMaintenanceHit>(
+        r#"
+        SELECT t.id, t.title, t.category, t.status, t.next_due_date,
+               r.name AS room_name, p.name AS panel_name
+        FROM maintenance_tasks t
+        LEFT JOIN rooms r ON r.id = t.room_id
+        LEFT JOIN panels p ON p.id = t.panel_id
+        WHERE LOWER(t.title) LIKE ? ESCAPE '\'
+           OR LOWER(t.description) LIKE ? ESCAPE '\'
+           OR LOWER(t.consumables_notes) LIKE ? ESCAPE '\'
+           OR LOWER(t.category) LIKE ? ESCAPE '\'
+        ORDER BY CASE WHEN t.next_due_date IS NULL THEN 1 ELSE 0 END ASC, t.next_due_date ASC, t.title ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let projects = sqlx::query_as::<_, SearchProjectHit>(
+        r#"
+        SELECT pr.id, pr.title, pr.category, pr.status, pr.priority,
+               r.name AS room_name
+        FROM projects pr
+        LEFT JOIN rooms r ON r.id = pr.room_id
+        WHERE LOWER(pr.title) LIKE ? ESCAPE '\'
+           OR LOWER(pr.description) LIKE ? ESCAPE '\'
+           OR LOWER(pr.contractor_name) LIKE ? ESCAPE '\'
+           OR LOWER(pr.notes) LIKE ? ESCAPE '\'
+           OR LOWER(pr.category) LIKE ? ESCAPE '\'
+        ORDER BY pr.updated_at DESC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let home_assets = sqlx::query_as::<_, SearchAssetHit>(
+        r#"
+        SELECT a.id, a.name, a.category, a.status, a.manufacturer, a.model_number,
+               r.name AS room_name
+        FROM assets a
+        LEFT JOIN rooms r ON r.id = a.room_id
+        WHERE LOWER(a.name) LIKE ? ESCAPE '\'
+           OR LOWER(a.manufacturer) LIKE ? ESCAPE '\'
+           OR LOWER(a.model_number) LIKE ? ESCAPE '\'
+           OR LOWER(a.serial_number) LIKE ? ESCAPE '\'
+           OR LOWER(a.notes) LIKE ? ESCAPE '\'
+        ORDER BY a.name ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let room_specs = sqlx::query_as::<_, SearchRoomSpecHit>(
+        r#"
+        SELECT rs.id, rs.room_id, r.name AS room_name, rs.spec_type,
+               rs.label, rs.brand, rs.color_name, rs.color_hex
+        FROM room_specs rs
+        JOIN rooms r ON r.id = rs.room_id
+        WHERE LOWER(rs.label) LIKE ? ESCAPE '\'
+           OR LOWER(rs.brand) LIKE ? ESCAPE '\'
+           OR LOWER(rs.color_name) LIKE ? ESCAPE '\'
+           OR LOWER(rs.finish_or_sku) LIKE ? ESCAPE '\'
+           OR LOWER(rs.notes) LIKE ? ESCAPE '\'
+        ORDER BY r.name ASC, rs.label ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let documents = sqlx::query_as::<_, SearchDocumentHit>(
+        r#"
+        SELECT d.id, d.title, d.doc_type, d.original_filename,
+               a.name AS asset_name
+        FROM documents d
+        LEFT JOIN assets a ON a.id = d.asset_id
+        WHERE LOWER(d.title) LIKE ? ESCAPE '\'
+           OR LOWER(d.original_filename) LIKE ? ESCAPE '\'
+           OR LOWER(d.doc_type) LIKE ? ESCAPE '\'
+           OR LOWER(d.notes) LIKE ? ESCAPE '\'
+        ORDER BY d.created_at DESC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let vendors = sqlx::query_as::<_, SearchVendorHit>(
+        r#"
+        SELECT id, name, trade, phone
+        FROM vendors
+        WHERE LOWER(name) LIKE ? ESCAPE '\'
+           OR LOWER(trade) LIKE ? ESCAPE '\'
+           OR LOWER(email) LIKE ? ESCAPE '\'
+           OR LOWER(phone) LIKE ? ESCAPE '\'
+           OR LOWER(notes) LIKE ? ESCAPE '\'
+        ORDER BY name ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let system_pins = sqlx::query_as::<_, SearchSystemPinHit>(
+        r#"
+        SELECT sp.id, sp.floor_id, fl.name AS floor_name, r.name AS room_name,
+               sp.system_layer, sp.pin_type, sp.name, sp.is_emergency_shutoff
+        FROM system_pins sp
+        JOIN floors fl ON fl.id = sp.floor_id
+        LEFT JOIN rooms r ON r.id = sp.room_id
+        WHERE LOWER(sp.name) LIKE ? ESCAPE '\'
+           OR LOWER(sp.pin_type) LIKE ? ESCAPE '\'
+           OR LOWER(sp.system_layer) LIKE ? ESCAPE '\'
+           OR LOWER(sp.notes) LIKE ? ESCAPE '\'
+           OR LOWER(COALESCE(r.name, '')) LIKE ? ESCAPE '\'
+        ORDER BY fl.level_order ASC, sp.name ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let consumables = sqlx::query_as::<_, SearchConsumableHit>(
+        r#"
+        SELECT id, name, category, part_spec, quantity_on_hand, reorder_threshold
+        FROM consumables
+        WHERE LOWER(name) LIKE ? ESCAPE '\'
+           OR LOWER(part_spec) LIKE ? ESCAPE '\'
+           OR LOWER(brand) LIKE ? ESCAPE '\'
+           OR LOWER(category) LIKE ? ESCAPE '\'
+           OR LOWER(notes) LIKE ? ESCAPE '\'
+        ORDER BY LOWER(name) ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
     Ok(Json(SearchResponse {
         panels,
         breakers,
         accessories,
         rooms,
         fixtures,
+        maintenance_tasks,
+        projects,
+        assets: home_assets,
+        room_specs,
+        documents,
+        vendors,
+        system_pins,
+        consumables,
     }))
 }

@@ -1,3 +1,11 @@
+pub mod asset;
+pub mod consumable;
+pub mod document;
 pub mod floor;
+pub mod maintenance;
+pub mod overview;
 pub mod panel;
+pub mod project;
+pub mod system_pin;
 pub mod upgrade;
+pub mod vendor;

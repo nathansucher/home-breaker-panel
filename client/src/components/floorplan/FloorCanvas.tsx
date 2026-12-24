@@ -15,6 +15,11 @@ import {
   Room,
   formatAmps,
 } from '../../types/floor';
+import {
+  PIN_TYPE_META,
+  SYSTEM_LAYER_META,
+  SystemPin,
+} from '../../types/systemPin';
 import { safeHexColor } from '../../utils/color';
 import {
   computeClampedRoomLabelPos,
@@ -31,7 +36,8 @@ export type FloorToolMode =
   | 'pan'
   | 'draw_room'
   | 'draw_polygon'
-  | 'place_pin';
+  | 'place_pin'
+  | 'place_system_pin';
 
 export const MIN_CANVAS_ZOOM = 0.25;
 export const MAX_CANVAS_ZOOM = 3.0;
@@ -52,6 +58,9 @@ interface FloorCanvasProps {
   containerClassName?: string;
   selectedRoomId: string | null;
   selectedFixtureId: string | null;
+  systemPins?: SystemPin[];
+  showElectricalLayer?: boolean;
+  selectedSystemPinId?: string | null;
   highlightedBreakerId?: string | null;
   highlightedBreakerIds?: Set<string>;
   highlightedRoomIds?: Set<string>;
@@ -59,6 +68,10 @@ interface FloorCanvasProps {
   onEditRoom: (room: Room) => void;
   onSelectFixture: (fixture: Fixture | null) => void;
   onEditFixture: (fixture: Fixture) => void;
+  onSelectSystemPin?: (pin: SystemPin | null) => void;
+  onEditSystemPin?: (pin: SystemPin) => void;
+  onPlaceSystemPin?: (x: number, y: number) => void;
+  onMoveSystemPin?: (pin: SystemPin, x: number, y: number) => void;
   onCreateRectRoom: (rect: { x: number; y: number; width: number; height: number }) => void;
   onCreatePolygonRoom: (points: Point2D[]) => void;
   onMoveResizeRoom: (
@@ -106,6 +119,12 @@ type DragState =
   | {
       kind: 'move_fixture';
       fixture: Fixture;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'move_system_pin';
+      pin: SystemPin;
       x: number;
       y: number;
     }
@@ -206,6 +225,9 @@ export function FloorCanvas({
   containerClassName,
   selectedRoomId,
   selectedFixtureId,
+  systemPins,
+  showElectricalLayer = true,
+  selectedSystemPinId,
   highlightedBreakerId,
   highlightedBreakerIds,
   highlightedRoomIds,
@@ -213,6 +235,10 @@ export function FloorCanvas({
   onEditRoom,
   onSelectFixture,
   onEditFixture,
+  onSelectSystemPin,
+  onEditSystemPin,
+  onPlaceSystemPin,
+  onMoveSystemPin,
   onCreateRectRoom,
   onCreatePolygonRoom,
   onMoveResizeRoom,
@@ -242,11 +268,13 @@ export function FloorCanvas({
     onCreateRectRoom,
     onMoveResizeRoom,
     onMoveFixture,
+    onMoveSystemPin,
   });
   callbacksRef.current = {
     onCreateRectRoom,
     onMoveResizeRoom,
     onMoveFixture,
+    onMoveSystemPin,
   };
 
   function startDrag(next: DragState, pointerId: number) {
@@ -477,6 +505,16 @@ export function FloorCanvas({
           false
         );
         next = { ...active, x: freePt.x, y: freePt.y };
+      } else if (active.kind === 'move_system_pin') {
+        const freePt = clientToSvgPoint(
+          svg,
+          e.clientX,
+          e.clientY,
+          floor.canvas_width,
+          floor.canvas_height,
+          false
+        );
+        next = { ...active, x: freePt.x, y: freePt.y };
       }
 
       if (next) {
@@ -560,6 +598,13 @@ export function FloorCanvas({
       } else if (active.kind === 'move_fixture') {
         if (active.x !== active.fixture.x || active.y !== active.fixture.y) {
           cbs.onMoveFixture(active.fixture, active.x, active.y);
+        }
+      } else if (active.kind === 'move_system_pin') {
+        if (
+          cbs.onMoveSystemPin &&
+          (active.x !== active.pin.x || active.y !== active.pin.y)
+        ) {
+          cbs.onMoveSystemPin(active.pin, active.x, active.y);
         }
       }
     }
@@ -646,11 +691,17 @@ export function FloorCanvas({
     if (readOnly || toolMode === 'select') {
       onSelectRoom(null);
       onSelectFixture(null);
+      onSelectSystemPin?.(null);
       return;
     }
 
     if (toolMode === 'place_pin') {
       onPlacePin(pt.x, pt.y);
+      return;
+    }
+
+    if (toolMode === 'place_system_pin') {
+      onPlaceSystemPin?.(pt.x, pt.y);
       return;
     }
 
@@ -795,6 +846,7 @@ export function FloorCanvas({
         : readOnly
           ? 'cursor-default'
           : toolMode === 'place_pin' ||
+              toolMode === 'place_system_pin' ||
               toolMode === 'draw_room' ||
               toolMode === 'draw_polygon'
             ? 'cursor-crosshair'
@@ -1190,7 +1242,7 @@ export function FloorCanvas({
           )}
 
           {/* Upstream GFCI Protection dashed chain line */}
-          {selectedFixture && upstreamGfci && (
+          {showElectricalLayer && selectedFixture && upstreamGfci && (
             <line
               x1={selectedFixture.x}
               y1={selectedFixture.y}
@@ -1205,7 +1257,7 @@ export function FloorCanvas({
           )}
 
           {/* Fixture Pins */}
-          {floor.fixtures.map((fix) => {
+          {showElectricalLayer && floor.fixtures.map((fix) => {
             const draggingFix =
               drag?.kind === 'move_fixture' && drag.fixture.id === fix.id;
             const fx = draggingFix ? drag.x : fix.x;
@@ -1404,6 +1456,107 @@ export function FloorCanvas({
                     fontWeight="500"
                   >
                     {labelPlacement.label}
+                  </text>
+                </g>
+              </g>
+            );
+          })}
+
+          {/* Multi-layer System Pins (Plumbing, HVAC & Gas, Network, Safety) */}
+          {systemPins?.map((pin) => {
+            const draggingPin =
+              drag?.kind === 'move_system_pin' && drag.pin.id === pin.id;
+            const px = draggingPin ? drag.x : pin.x;
+            const py = draggingPin ? drag.y : pin.y;
+            const layerMeta = SYSTEM_LAYER_META[pin.system_layer];
+            const typeMeta = PIN_TYPE_META[pin.pin_type] ?? PIN_TYPE_META.other;
+            const isSelected = pin.id === selectedSystemPinId;
+            const pillWidth = Math.max(32, pin.name.length * 5.8 + 12);
+
+            return (
+              <g
+                key={pin.id}
+                transform={`translate(${px}, ${py})`}
+                className={isPanActive || readOnly ? 'cursor-pointer' : 'cursor-grab'}
+                onPointerDown={(e) => {
+                  if (!isPrimaryPointerDown(e) || toolMode !== 'select' || isPanActive) {
+                    return;
+                  }
+                  e.stopPropagation();
+                  onSelectRoom(null);
+                  onSelectFixture(null);
+                  onSelectSystemPin?.(pin);
+                  if (!readOnly && onMoveSystemPin) {
+                    startDrag(
+                      { kind: 'move_system_pin', pin, x: pin.x, y: pin.y },
+                      e.pointerId
+                    );
+                  }
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (!readOnly && toolMode === 'select') {
+                    onEditSystemPin?.(pin);
+                  }
+                }}
+              >
+                {(isSelected || pin.is_emergency_shutoff) && (
+                  <rect
+                    x={-16}
+                    y={-16}
+                    width={32}
+                    height={32}
+                    rx={6}
+                    fill="none"
+                    stroke={pin.is_emergency_shutoff ? '#dc2626' : '#f59e0b'}
+                    strokeWidth={isSelected ? 3 : 2}
+                    strokeDasharray={pin.is_emergency_shutoff && !isSelected ? '4 2' : undefined}
+                    transform="rotate(45)"
+                  />
+                )}
+                <rect
+                  x={-11}
+                  y={-11}
+                  width={22}
+                  height={22}
+                  rx={4}
+                  fill={layerMeta.color}
+                  stroke="#ffffff"
+                  strokeWidth={1.8}
+                  transform="rotate(45)"
+                />
+                <text
+                  y={0.5}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fill="#ffffff"
+                  fontSize="8.5"
+                  fontWeight="700"
+                  style={{ pointerEvents: 'none' }}
+                >
+                  {typeMeta.short}
+                </text>
+                <g transform="translate(0, 26)" style={{ pointerEvents: 'none' }}>
+                  <rect
+                    x={-pillWidth / 2}
+                    y={-7}
+                    width={pillWidth}
+                    height={14}
+                    rx={3.5}
+                    fill="var(--hbp-canvas-label-fill)"
+                    fillOpacity={0.9}
+                    stroke={pin.is_emergency_shutoff ? '#dc2626' : layerMeta.color}
+                    strokeWidth={0.8}
+                  />
+                  <text
+                    y={0.5}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    fill="var(--hbp-canvas-label-text)"
+                    fontSize="10"
+                    fontWeight="600"
+                  >
+                    {pin.name}
                   </text>
                 </g>
               </g>

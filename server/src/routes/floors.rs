@@ -24,6 +24,11 @@ use crate::routes::{extract_multipart_file, OkResponse};
 use crate::AppState;
 
 #[derive(Debug, FromRow)]
+struct PinPhotoRow {
+    photo_path: String,
+}
+
+#[derive(Debug, FromRow)]
 struct GroupedCountRow {
     id: String,
     count: i64,
@@ -193,15 +198,34 @@ pub async fn delete(
     _session: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<OkResponse>, AppError> {
-    let floor = fetch_floor_row(&state.pool, &id).await?;
+    let _guard = state.backup_lock.lock().await;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+
+    let floor = sqlx::query_as::<_, FloorRow>("SELECT * FROM floors WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Floor '{id}' not found")))?;
+
+    let pin_photos = sqlx::query_as::<_, PinPhotoRow>(
+        "SELECT photo_path FROM system_pins WHERE floor_id = ? AND photo_path IS NOT NULL",
+    )
+    .bind(&id)
+    .fetch_all(&mut *tx)
+    .await?;
 
     sqlx::query("DELETE FROM floors WHERE id = ?")
         .bind(&id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
 
+    let uploads_dir = state.config.uploads_dir();
     if let Some(bg) = floor.background_image {
-        cleanup_upload_if_unreferenced(&state.pool, &state.config.uploads_dir(), &bg).await;
+        cleanup_upload_if_unreferenced(&state.pool, &uploads_dir, &bg).await;
+    }
+    for row in pin_photos {
+        cleanup_upload_if_unreferenced(&state.pool, &uploads_dir, &row.photo_path).await;
     }
 
     Ok(Json(OkResponse { ok: true }))
@@ -213,9 +237,9 @@ pub async fn upload_background(
     Path(id): Path<String>,
     multipart: Multipart,
 ) -> Result<Json<FloorDetailDto>, AppError> {
+    let bytes = extract_multipart_file(multipart, "file", MAX_UPLOAD_BYTES).await?;
     let _guard = state.backup_lock.lock().await;
     let floor = fetch_floor_row(&state.pool, &id).await?;
-    let bytes = extract_multipart_file(multipart, "file", MAX_UPLOAD_BYTES).await?;
     let filename = save_validated_image(&state.config.uploads_dir(), &bytes).await?;
     let now = Utc::now().to_rfc3339();
 

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::HeaderMap;
@@ -28,11 +28,15 @@ pub const MIN_PASSWORD_LEN: usize = 8;
 pub const MAX_PASSWORD_LEN: usize = 1024;
 pub const MAX_USERNAME_LEN: usize = 64;
 pub const MAX_ACTIVE_SESSIONS: i64 = 20;
+pub const VALID_USER_ROLES: &[&str] = &["admin", "member", "viewer"];
 
 #[derive(Debug, Clone)]
 pub struct AuthSession {
     pub user_id: i64,
+    pub account_id: String,
+    pub is_owner: bool,
     pub username: String,
+    pub role: String,
     pub token_hash: String,
 }
 
@@ -40,6 +44,14 @@ pub struct AuthSession {
 struct SessionLookupRow {
     user_id: i64,
     username: String,
+    expires_at: String,
+}
+
+#[derive(Debug, FromRow)]
+struct HouseholdSessionLookupRow {
+    user_id: String,
+    username: String,
+    role: String,
     expires_at: String,
 }
 
@@ -86,7 +98,7 @@ pub async fn lookup_optional_session(
 
 async fn lookup_session(pool: &SqlitePool, raw_token: &str) -> Result<Option<AuthSession>, AppError> {
     let token_hash = hash_token(raw_token);
-    let row = sqlx::query_as::<_, SessionLookupRow>(
+    if let Some(row) = sqlx::query_as::<_, SessionLookupRow>(
         r#"
         SELECT s.user_id, u.username, s.expires_at
         FROM auth_sessions s
@@ -96,9 +108,42 @@ async fn lookup_session(pool: &SqlitePool, raw_token: &str) -> Result<Option<Aut
     )
     .bind(&token_hash)
     .fetch_optional(pool)
-    .await?;
+    .await?
+    {
+        let expires_at = DateTime::parse_from_rfc3339(&row.expires_at)
+            .map(|dt| dt.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now() - ChronoDuration::seconds(1));
 
-    let Some(row) = row else {
+        if expires_at <= Utc::now() {
+            let _ = sqlx::query("DELETE FROM auth_sessions WHERE token_hash = ?")
+                .bind(&token_hash)
+                .execute(pool)
+                .await;
+            return Ok(None);
+        }
+
+        return Ok(Some(AuthSession {
+            user_id: row.user_id,
+            account_id: "owner".to_string(),
+            is_owner: true,
+            username: row.username,
+            role: "admin".to_string(),
+            token_hash,
+        }));
+    }
+
+    let Some(row) = sqlx::query_as::<_, HouseholdSessionLookupRow>(
+        r#"
+        SELECT s.user_id, u.username, u.role, s.expires_at
+        FROM household_sessions s
+        JOIN household_users u ON u.id = s.user_id
+        WHERE s.token_hash = ? AND u.is_active = 1
+        "#,
+    )
+    .bind(&token_hash)
+    .fetch_optional(pool)
+    .await?
+    else {
         return Ok(None);
     };
 
@@ -107,7 +152,7 @@ async fn lookup_session(pool: &SqlitePool, raw_token: &str) -> Result<Option<Aut
         .unwrap_or_else(|_| Utc::now() - ChronoDuration::seconds(1));
 
     if expires_at <= Utc::now() {
-        let _ = sqlx::query("DELETE FROM auth_sessions WHERE token_hash = ?")
+        let _ = sqlx::query("DELETE FROM household_sessions WHERE token_hash = ?")
             .bind(&token_hash)
             .execute(pool)
             .await;
@@ -115,8 +160,11 @@ async fn lookup_session(pool: &SqlitePool, raw_token: &str) -> Result<Option<Aut
     }
 
     Ok(Some(AuthSession {
-        user_id: row.user_id,
+        user_id: 0,
+        account_id: row.user_id,
+        is_owner: false,
         username: row.username,
+        role: row.role,
         token_hash,
     }))
 }
@@ -169,7 +217,9 @@ pub async fn verify_password(
 
 pub fn generate_session_token() -> String {
     let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS CSPRNG failed to generate session token");
     hex::encode(bytes)
 }
 
@@ -251,13 +301,88 @@ pub async fn insert_session_in_tx(
     Ok((token, duration.num_seconds()))
 }
 
+pub async fn create_household_session(
+    pool: &SqlitePool,
+    user_id: &str,
+    remember_me: bool,
+) -> Result<(String, i64), AppError> {
+    let token = generate_session_token();
+    let token_hash = hash_token(&token);
+    let now = Utc::now();
+    let duration = if remember_me {
+        ChronoDuration::days(SESSION_DAYS_REMEMBER)
+    } else {
+        ChronoDuration::hours(SESSION_HOURS_DEFAULT)
+    };
+    let expires_at = (now + duration).to_rfc3339();
+    let created_at = now.to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO household_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(&token_hash)
+    .bind(user_id)
+    .bind(&expires_at)
+    .bind(&created_at)
+    .execute(pool)
+    .await?;
+
+    let _ = sqlx::query(
+        r#"
+        DELETE FROM household_sessions
+        WHERE user_id = ?
+          AND token_hash NOT IN (
+              SELECT token_hash FROM household_sessions
+              WHERE user_id = ?
+              ORDER BY created_at DESC
+              LIMIT ?
+          )
+        "#,
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .bind(MAX_ACTIVE_SESSIONS)
+    .execute(pool)
+    .await;
+
+    Ok((token, duration.num_seconds()))
+}
+
+pub async fn insert_household_session_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: &str,
+    duration: ChronoDuration,
+) -> Result<(String, i64), AppError> {
+    let token = generate_session_token();
+    let token_hash = hash_token(&token);
+    let now = Utc::now();
+    let expires_at = (now + duration).to_rfc3339();
+    let created_at = now.to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO household_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(&token_hash)
+    .bind(user_id)
+    .bind(&expires_at)
+    .bind(&created_at)
+    .execute(&mut **tx)
+    .await?;
+
+    Ok((token, duration.num_seconds()))
+}
+
 pub async fn prune_expired_sessions(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
     let now = Utc::now().to_rfc3339();
-    let res = sqlx::query("DELETE FROM auth_sessions WHERE expires_at <= ?")
+    let res_owner = sqlx::query("DELETE FROM auth_sessions WHERE expires_at <= ?")
         .bind(&now)
         .execute(pool)
         .await?;
-    Ok(res.rows_affected())
+    let res_household = sqlx::query("DELETE FROM household_sessions WHERE expires_at <= ?")
+        .bind(&now)
+        .execute(pool)
+        .await?;
+    Ok(res_owner.rows_affected() + res_household.rows_affected())
 }
 
 pub async fn seed_initial_user_if_configured(

@@ -8,12 +8,15 @@ export interface AuthStatus {
   initialized: boolean;
   authenticated: boolean;
   username: string | null;
+  role: 'admin' | 'member' | 'viewer' | null;
+  is_owner?: boolean;
   version: string | null;
 }
 
 export interface AuthUserResponse {
   authenticated: boolean;
   username: string;
+  role: 'admin' | 'member' | 'viewer';
 }
 
 export function getHealth(): Promise<HealthStatus> {

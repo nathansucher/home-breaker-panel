@@ -45,8 +45,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             <Zap className="h-6 w-6" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">Home Breaker Panel</h1>
-            <p className="text-xs text-slate-400">Sign in to manage your panels & floor plans</p>
+            <h1 className="text-xl font-semibold tracking-tight">Home Ops</h1>
+            <p className="text-xs text-slate-400">Sign in to manage maintenance, projects &amp; electrical</p>
           </div>
         </div>
 

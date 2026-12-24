@@ -112,6 +112,16 @@ pub async fn update(
             .bind(&id)
             .execute(&mut *tx)
             .await?;
+
+            sqlx::query(
+                "UPDATE system_pins SET x = x + ?, y = y + ?, updated_at = ? WHERE room_id = ?",
+            )
+            .bind(dx)
+            .bind(dy)
+            .bind(&now)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         }
     }
 

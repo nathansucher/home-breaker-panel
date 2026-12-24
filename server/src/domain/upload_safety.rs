@@ -105,6 +105,96 @@ pub fn validate_image_filename_extension(
     Ok(())
 }
 
+pub fn detect_document_magic(bytes: &[u8]) -> Result<DetectedImage, AppError> {
+    if bytes.is_empty() {
+        return Err(AppError::BadRequest("Uploaded file is empty".to_string()));
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err(AppError::BadRequest(format!(
+            "Uploaded file exceeds maximum size of {} MB",
+            MAX_UPLOAD_BYTES / (1024 * 1024)
+        )));
+    }
+
+    // PDF: "%PDF-"
+    if bytes.len() >= 5 && &bytes[..5] == b"%PDF-" {
+        return Ok(DetectedImage {
+            extension: "pdf",
+            content_type: "application/pdf",
+        });
+    }
+
+    detect_image_magic(bytes).map_err(|_| {
+        AppError::BadRequest(
+            "Unsupported file format. Only PDF, PNG, JPEG, and WebP files are allowed.".to_string(),
+        )
+    })
+}
+
+pub fn validate_document_filename_extension(
+    name: &str,
+    detected: DetectedImage,
+) -> Result<(), AppError> {
+    if detected.extension == "pdf" {
+        let ext = Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext != "pdf" {
+            return Err(AppError::BadRequest(
+                "Filename extension does not match detected PDF file type".to_string(),
+            ));
+        }
+        return Ok(());
+    }
+    validate_image_filename_extension(name, detected)
+}
+
+pub fn sanitize_download_filename(raw: &str, fallback_ext: &str) -> String {
+    let ext_clean: String = fallback_ext
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let ext = if ext_clean.is_empty() {
+        "bin".to_string()
+    } else {
+        ext_clean
+    };
+
+    // Restrict to printable ASCII minus HeaderValue/path delimiters so Content-Disposition
+    // is always valid ASCII and never panics on UTF-8 boundaries.
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| {
+            c.is_ascii()
+                && !c.is_ascii_control()
+                && !matches!(c, '"' | '\\' | '/' | ':' | ';' | '<' | '>' | '|' | '?' | '*')
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+
+    let stem_raw = match trimmed.rsplit_once('.') {
+        Some((prefix, suffix))
+            if matches!(
+                suffix.to_ascii_lowercase().as_str(),
+                "pdf" | "png" | "jpg" | "jpeg" | "webp"
+            ) =>
+        {
+            prefix
+        }
+        _ => trimmed,
+    };
+
+    let max_stem = 160usize.saturating_sub(ext.len() + 1);
+    let truncated = &stem_raw[..stem_raw.len().min(max_stem)];
+    let stem = truncated.trim().trim_matches('.');
+    let final_stem = if stem.is_empty() { "document" } else { stem };
+
+    format!("{final_stem}.{ext}")
+}
+
 pub async fn ensure_not_symlink(path: &Path) -> Result<(), AppError> {
     match tokio::fs::symlink_metadata(path).await {
         Ok(meta) if meta.file_type().is_symlink() => Err(AppError::BadRequest(
@@ -174,7 +264,59 @@ pub async fn cleanup_upload_if_unreferenced(
     .map(|r| r.count)
     .unwrap_or(1);
 
-    if panel_refs == 0 && floor_refs == 0 {
+    let maintenance_refs = sqlx::query_as::<_, RefCountRow>(
+        "SELECT COUNT(*) AS count FROM maintenance_logs WHERE photo_path = ?",
+    )
+    .bind(safe_name)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.count)
+    .unwrap_or(1);
+
+    let project_refs = sqlx::query_as::<_, RefCountRow>(
+        "SELECT COUNT(*) AS count FROM project_photos WHERE file_path = ?",
+    )
+    .bind(safe_name)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.count)
+    .unwrap_or(1);
+
+    let asset_refs = sqlx::query_as::<_, RefCountRow>(
+        "SELECT COUNT(*) AS count FROM assets WHERE photo_path = ?",
+    )
+    .bind(safe_name)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.count)
+    .unwrap_or(1);
+
+    let document_refs = sqlx::query_as::<_, RefCountRow>(
+        "SELECT COUNT(*) AS count FROM documents WHERE file_path = ?",
+    )
+    .bind(safe_name)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.count)
+    .unwrap_or(1);
+
+    let system_pin_refs = sqlx::query_as::<_, RefCountRow>(
+        "SELECT COUNT(*) AS count FROM system_pins WHERE photo_path = ?",
+    )
+    .bind(safe_name)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.count)
+    .unwrap_or(1);
+
+    if panel_refs == 0
+        && floor_refs == 0
+        && maintenance_refs == 0
+        && project_refs == 0
+        && asset_refs == 0
+        && document_refs == 0
+        && system_pin_refs == 0
+    {
         let path = uploads_dir.join(safe_name);
         if let Err(err) = tokio::fs::remove_file(&path).await
             && err.kind() != std::io::ErrorKind::NotFound
