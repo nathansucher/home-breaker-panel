@@ -13,14 +13,17 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
+  Package,
   Palette,
   Route,
   Search,
+  Settings,
   Sun,
   Users,
   Zap,
 } from 'lucide-react';
 import { AssetsView } from '../assets/AssetsView';
+import { ConsumablesView } from '../assets/ConsumablesView';
 import { DocumentsView } from '../assets/DocumentsView';
 import { RoomSpecsView } from '../assets/RoomSpecsView';
 import { VendorsView } from '../assets/VendorsView';
@@ -30,6 +33,7 @@ import { MaintenanceView } from '../maintenance/MaintenanceView';
 import { OverviewView } from '../overview/OverviewView';
 import { PanelsView } from '../panel/PanelsView';
 import { ProjectsView } from '../projects/ProjectsView';
+import { AdminSettingsModal } from '../settings/AdminSettingsModal';
 import { BackupModal } from '../settings/BackupModal';
 import { SplitTraceView } from '../trace/SplitTraceView';
 import { UpgradePlanner } from '../upgrades/UpgradePlanner';
@@ -40,16 +44,19 @@ import { getSystemPin } from '../../api/systemPins';
 import { getInitialDarkMode, saveTheme } from '../../utils/theme';
 
 type SectionKey = 'overview' | 'maintenance' | 'projects' | 'assets' | 'electrical';
-type AssetTabKey = 'assets' | 'specs' | 'documents' | 'vendors';
+type AssetTabKey = 'assets' | 'specs' | 'documents' | 'vendors' | 'consumables';
 type ElectricalTabKey = 'panels' | 'floors' | 'trace' | 'upgrades';
 
 interface AppShellProps {
   username: string;
+  role: 'admin' | 'member' | 'viewer';
   version: string | null;
   onLoggedOut: () => void;
 }
 
-export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
+export function AppShell({ username, role, version, onLoggedOut }: AppShellProps) {
+  const isAdmin = role === 'admin';
+  const isViewer = role === 'viewer';
   const [activeSection, setActiveSection] = useState<SectionKey>('overview');
   const [assetTab, setAssetTab] = useState<AssetTabKey>('assets');
   const [electricalTab, setElectricalTab] = useState<ElectricalTabKey>('panels');
@@ -208,6 +215,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showBackup, setShowBackup] = useState(false);
+  const [showAdminSettings, setShowAdminSettings] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -288,6 +296,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
 
   const assetItems: { key: AssetTabKey; label: string; icon: typeof Box }[] = [
     { key: 'assets', label: 'Appliances & Assets', icon: Box },
+    { key: 'consumables', label: 'Consumables & Parts', icon: Package },
     { key: 'specs', label: 'Room Specs', icon: Palette },
     { key: 'documents', label: 'Documents', icon: FileText },
     { key: 'vendors', label: 'Vendors', icon: Users },
@@ -359,15 +368,35 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
               </kbd>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowBackup(true)}
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-              title="Backup & Restore"
-              aria-label="Backup & Restore"
-            >
-              <Archive className="h-4 w-4" />
-            </button>
+            {isViewer && (
+              <span className="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                View Only
+              </span>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowAdminSettings(true)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                title="Household, Notifications & Share Links"
+                aria-label="Admin Settings"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowBackup(true)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                title="Backup & Restore"
+                aria-label="Backup & Restore"
+              >
+                <Archive className="h-4 w-4" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -456,6 +485,11 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
       </header>
 
       <main className={`mx-auto px-4 py-6 ${isWideTrace ? 'max-w-[1680px]' : 'max-w-7xl'}`}>
+        {isViewer && (
+          <div className="no-print mb-4 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-800 dark:text-sky-200">
+            Signed in as a read-only viewer. Editing and admin actions are restricted.
+          </div>
+        )}
         {activeSection === 'overview' && (
           <OverviewView
             key={`overview-${refreshNonce}`}
@@ -465,6 +499,10 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             onOpenDocuments={() => {
               setActiveSection('assets');
               setAssetTab('documents');
+            }}
+            onOpenConsumables={() => {
+              setActiveSection('assets');
+              setAssetTab('consumables');
             }}
             onOpenPanel={(panelId, accessoryId = null) => openPanel(panelId, null, accessoryId)}
             onOpenElectrical={() => {
@@ -520,6 +558,15 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
 
         {activeSection === 'assets' && assetTab === 'documents' && (
           <DocumentsView key={`documents-${refreshNonce}`} />
+        )}
+
+        {activeSection === 'assets' && assetTab === 'consumables' && (
+          <ConsumablesView
+            key={`consumables-${refreshNonce}`}
+            readOnly={isViewer}
+            onOpenAsset={(assetId) => openAsset(assetId)}
+            onOpenMaintenance={(taskId) => openMaintenance(taskId)}
+          />
         )}
 
         {activeSection === 'assets' && assetTab === 'vendors' && (
@@ -616,15 +663,23 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             setActiveSection('assets');
             setAssetTab('vendors');
           }}
+          onSelectConsumables={() => {
+            setActiveSection('assets');
+            setAssetTab('consumables');
+          }}
           onClose={() => setShowSearch(false)}
         />
       )}
 
-      {showBackup && (
+      {showBackup && isAdmin && (
         <BackupModal
           onRestored={() => setRefreshNonce((n) => n + 1)}
           onClose={() => setShowBackup(false)}
         />
+      )}
+
+      {showAdminSettings && isAdmin && (
+        <AdminSettingsModal onClose={() => setShowAdminSettings(false)} />
       )}
 
       {showPasswordModal && (

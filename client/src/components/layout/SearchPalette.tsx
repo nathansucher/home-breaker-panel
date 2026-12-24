@@ -1,10 +1,11 @@
 import { KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, CalendarCheck2, Cpu, FileText, Hammer, Layers, MapPin, Palette, Search, Users, Wrench, X } from 'lucide-react';
+import { Box, CalendarCheck2, Cpu, FileText, Hammer, Layers, MapPin, Package, Palette, Search, Users, Wrench, X } from 'lucide-react';
 import { useDialogBehavior } from '../ui/Modal';
 import {
   SearchAccessoryHit,
   SearchAssetHit,
   SearchBreakerHit,
+  SearchConsumableHit,
   SearchDocumentHit,
   SearchFixtureHit,
   SearchMaintenanceHit,
@@ -36,6 +37,7 @@ interface SearchPaletteProps {
   onSelectRoomSpec: (roomId: string) => void;
   onSelectDocuments: () => void;
   onSelectVendors: () => void;
+  onSelectConsumables: () => void;
   onClose: () => void;
 }
 
@@ -47,6 +49,7 @@ type FlatSearchItem =
   | { kind: 'document'; hit: SearchDocumentHit }
   | { kind: 'vendor'; hit: SearchVendorHit }
   | { kind: 'system_pin'; hit: SearchSystemPinHit }
+  | { kind: 'consumable'; hit: SearchConsumableHit }
   | { kind: 'breaker'; hit: SearchBreakerHit }
   | { kind: 'fixture'; hit: SearchFixtureHit }
   | { kind: 'room'; hit: SearchRoomHit }
@@ -63,6 +66,7 @@ export function SearchPalette({
   onSelectRoomSpec,
   onSelectDocuments,
   onSelectVendors,
+  onSelectConsumables,
   onClose,
 }: SearchPaletteProps) {
   const [query, setQuery] = useState('');
@@ -110,6 +114,7 @@ export function SearchPalette({
     for (const hit of results.documents ?? []) items.push({ kind: 'document', hit });
     for (const hit of results.vendors ?? []) items.push({ kind: 'vendor', hit });
     for (const hit of results.system_pins ?? []) items.push({ kind: 'system_pin', hit });
+    for (const hit of results.consumables ?? []) items.push({ kind: 'consumable', hit });
     for (const hit of results.breakers) items.push({ kind: 'breaker', hit });
     for (const hit of results.fixtures) items.push({ kind: 'fixture', hit });
     for (const hit of results.rooms) items.push({ kind: 'room', hit });
@@ -150,6 +155,9 @@ export function SearchPalette({
         break;
       case 'system_pin':
         onSelectSystemPin(item.hit.floor_id, item.hit.id);
+        break;
+      case 'consumable':
+        onSelectConsumables();
         break;
       case 'breaker':
         onSelectPanel(item.hit.panel_id, item.hit.id, null);
@@ -197,7 +205,8 @@ export function SearchPalette({
   const docOffset = specOffset + (results ? (results.room_specs?.length ?? 0) : 0);
   const vendorOffset = docOffset + (results ? (results.documents?.length ?? 0) : 0);
   const pinOffset = vendorOffset + (results ? (results.vendors?.length ?? 0) : 0);
-  const breakerOffset = pinOffset + (results ? (results.system_pins?.length ?? 0) : 0);
+  const consumableOffset = pinOffset + (results ? (results.system_pins?.length ?? 0) : 0);
+  const breakerOffset = consumableOffset + (results ? (results.consumables?.length ?? 0) : 0);
   const fixtureOffset = breakerOffset + (results ? results.breakers.length : 0);
   const roomOffset = fixtureOffset + (results ? results.fixtures.length : 0);
   const panelOffset = roomOffset + (results ? results.rooms.length : 0);
@@ -550,6 +559,50 @@ export function SearchPalette({
                         SHUTOFF
                       </span>
                     )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {results && (results.consumables?.length ?? 0) > 0 && (
+            <div>
+              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                Consumables &amp; Parts
+              </div>
+              {results.consumables.map((c, i) => {
+                const idx = consumableOffset + i;
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={c.id}
+                    id={`search-hit-${idx}`}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
+                    role="option"
+                    aria-selected={isActive}
+                    type="button"
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => activateItem({ kind: 'consumable', hit: c })}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs ${
+                      isActive
+                        ? 'bg-amber-500/15 ring-1 ring-amber-500/50'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Package className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                      <span className="font-semibold">{c.name}</span>
+                      {c.part_spec && (
+                        <span className="font-mono text-slate-600 dark:text-slate-400">
+                          {c.part_spec}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                      Qty {c.quantity_on_hand}
+                    </span>
                   </button>
                 );
               })}

@@ -7,12 +7,14 @@ import {
   Cpu,
   Hammer,
   History,
+  Package,
   Plus,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import { EmergencySheetModal } from './EmergencySheetModal';
 import { HomeTimelineModal } from './HomeTimelineModal';
+import { SpendAnalyticsCard } from './SpendAnalyticsCard';
 import { getOverview } from '../../api/overview';
 import { ApiError } from '../../api/client';
 import { MaintenanceTask } from '../../types/maintenance';
@@ -26,6 +28,7 @@ interface OverviewViewProps {
   onOpenProject: (projectId?: string | null) => void;
   onOpenAsset: (assetId?: string | null) => void;
   onOpenDocuments: () => void;
+  onOpenConsumables: () => void;
   onOpenPanel: (panelId: string, accessoryId?: string | null) => void;
   onOpenElectrical: () => void;
 }
@@ -35,6 +38,7 @@ export function OverviewView({
   onOpenProject,
   onOpenAsset,
   onOpenDocuments,
+  onOpenConsumables,
   onOpenPanel,
   onOpenElectrical,
 }: OverviewViewProps) {
@@ -342,6 +346,48 @@ export function OverviewView({
           </div>
         </section>
       )}
+
+      {data.consumables?.low_stock_items?.length > 0 && (
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-300">
+              <Package className="h-4 w-4" />
+              Low-Stock Consumables &amp; Parts ({data.consumables.low_stock_count})
+            </h2>
+            <button
+              type="button"
+              onClick={onOpenConsumables}
+              className="text-xs font-medium text-amber-700 hover:underline dark:text-amber-300"
+            >
+              Manage Stock
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {data.consumables.low_stock_items.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={onOpenConsumables}
+                className="flex items-center justify-between rounded-xl border border-amber-500/20 bg-white px-3 py-2 text-left text-xs hover:border-amber-500/50 dark:bg-slate-900"
+              >
+                <span className="truncate font-semibold">
+                  {item.name}
+                  {item.part_spec ? (
+                    <span className="ml-1.5 font-mono font-normal text-slate-500">
+                      {item.part_spec}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="shrink-0 font-mono text-[11px] text-red-600 dark:text-red-400">
+                  {item.quantity_on_hand} / {item.reorder_threshold}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <SpendAnalyticsCard />
 
       {data.electrical.replace_accessories.length > 0 && (
         <section className="rounded-2xl border border-red-500/30 bg-red-500/5 p-4">

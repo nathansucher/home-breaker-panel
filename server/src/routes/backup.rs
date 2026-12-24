@@ -25,6 +25,7 @@ use crate::domain::maintenance_schedule::{
     VALID_SCHEDULE_TYPES,
 };
 use crate::models::asset::{VALID_ASSET_CATEGORIES, VALID_ASSET_STATUSES, VALID_SPEC_TYPES};
+use crate::models::consumable::VALID_CONSUMABLE_CATEGORIES;
 use crate::models::document::VALID_DOC_TYPES;
 use crate::models::project::{
     VALID_EXPENSE_STATUSES, VALID_EXPENSE_TYPES, VALID_PERMIT_STATUSES, VALID_PHOTO_STAGES,
@@ -430,6 +431,26 @@ pub struct BackupSystemPin {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupConsumable {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub part_spec: String,
+    pub brand: String,
+    pub quantity_on_hand: i64,
+    pub reorder_threshold: i64,
+    pub unit_cost_cents: Option<i64>,
+    pub purchase_url: String,
+    pub asset_id: Option<String>,
+    pub maintenance_task_id: Option<String>,
+    pub room_id: Option<String>,
+    pub last_restocked_at: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupDocument {
     pub schema_version: u32,
@@ -471,6 +492,8 @@ pub struct BackupDocument {
     pub documents: Vec<BackupDocumentRecord>,
     #[serde(default)]
     pub system_pins: Vec<BackupSystemPin>,
+    #[serde(default)]
+    pub consumables: Vec<BackupConsumable>,
 }
 
 #[derive(Debug, Serialize)]
@@ -491,6 +514,7 @@ pub struct BackupCounts {
     pub vendors: usize,
     pub documents: usize,
     pub system_pins: usize,
+    pub consumables: usize,
     pub uploads_restored: usize,
 }
 
@@ -618,6 +642,11 @@ pub async fn export(
         .await?,
         system_pins: sqlx::query_as::<_, BackupSystemPin>(
             "SELECT * FROM system_pins ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
+        consumables: sqlx::query_as::<_, BackupConsumable>(
+            "SELECT * FROM consumables ORDER BY created_at ASC",
         )
         .fetch_all(&mut *tx)
         .await?,
@@ -891,6 +920,7 @@ pub async fn import(
             vendors: doc.vendors.len(),
             documents: doc.documents.len(),
             system_pins: doc.system_pins.len(),
+            consumables: doc.consumables.len(),
             uploads_restored: filtered_uploads.len(),
         },
     }))
@@ -1932,6 +1962,85 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         }
     }
 
+    // Validate consumables
+    let mut seen_consumable_ids: HashSet<&str> = HashSet::new();
+    for c in &doc.consumables {
+        validate_backup_id_no_ctrl(&c.id, "consumable ID")?;
+        if !seen_consumable_ids.insert(c.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate consumable ID '{}' in backup",
+                c.id
+            )));
+        }
+        if c.name.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' has an empty name",
+                c.id
+            )));
+        }
+        validate_max_len(&c.name, MAX_NAME_LEN, "Consumable name")?;
+        validate_enum(&c.category, VALID_CONSUMABLE_CATEGORIES, "consumable category")?;
+        validate_max_len(&c.part_spec, MAX_NAME_LEN, "Consumable part_spec")?;
+        validate_max_len(&c.brand, MAX_NAME_LEN, "Consumable brand")?;
+        validate_max_len(&c.notes, MAX_NOTES_LEN, "Consumable notes")?;
+        if !(0..=1_000_000).contains(&c.quantity_on_hand) {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' has invalid quantity_on_hand",
+                c.id
+            )));
+        }
+        if !(0..=1_000_000).contains(&c.reorder_threshold) {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' has invalid reorder_threshold",
+                c.id
+            )));
+        }
+        if let Some(cost) = c.unit_cost_cents
+            && !(0..=100_000_000).contains(&cost)
+        {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' has invalid unit_cost_cents",
+                c.id
+            )));
+        }
+        if !c.purchase_url.trim().is_empty() {
+            validate_max_len(&c.purchase_url, 500, "Consumable purchase_url")?;
+            let parsed = reqwest::Url::parse(c.purchase_url.trim()).map_err(|_| {
+                AppError::BadRequest(format!("Consumable '{}' has invalid purchase_url", c.id))
+            })?;
+            if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                return Err(AppError::BadRequest(format!(
+                    "Consumable '{}' purchase_url must use http or https",
+                    c.id
+                )));
+            }
+        }
+        if let Some(ref aid) = c.asset_id
+            && !seen_asset_ids.contains(aid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' references missing asset '{}'",
+                c.id, aid
+            )));
+        }
+        if let Some(ref mid) = c.maintenance_task_id
+            && !seen_maint_ids.contains(mid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' references missing maintenance task '{}'",
+                c.id, mid
+            )));
+        }
+        if let Some(ref rid) = c.room_id
+            && !room_floors.contains_key(rid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "Consumable '{}' references missing room '{}'",
+                c.id, rid
+            )));
+        }
+    }
+
     Ok(())
 }
 
@@ -1957,8 +2066,9 @@ async fn apply_backup_inside_tx(
     conn: &mut SqliteConnection,
     doc: &BackupDocument,
 ) -> Result<(), AppError> {
-    // Delete domain tables in reverse dependency order (keep auth_user and auth_sessions)
+    // Delete domain tables in reverse dependency order (keep auth, household users, share links, and notification channels)
     for stmt in [
+        "DELETE FROM consumables",
         "DELETE FROM system_pins",
         "DELETE FROM documents",
         "DELETE FROM vendors",
@@ -2623,6 +2733,38 @@ async fn apply_backup_inside_tx(
         .execute(&mut *conn)
         .await
         .map_err(|e| map_backup_db_err("System pin row", e))?;
+    }
+
+    for c in &doc.consumables {
+        sqlx::query(
+            r#"
+            INSERT INTO consumables (
+                id, name, category, part_spec, brand, quantity_on_hand, reorder_threshold,
+                unit_cost_cents, purchase_url, asset_id, maintenance_task_id, room_id,
+                last_restocked_at, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&c.id)
+        .bind(&c.name)
+        .bind(&c.category)
+        .bind(&c.part_spec)
+        .bind(&c.brand)
+        .bind(c.quantity_on_hand)
+        .bind(c.reorder_threshold)
+        .bind(c.unit_cost_cents)
+        .bind(&c.purchase_url)
+        .bind(&c.asset_id)
+        .bind(&c.maintenance_task_id)
+        .bind(&c.room_id)
+        .bind(&c.last_restocked_at)
+        .bind(&c.notes)
+        .bind(&c.created_at)
+        .bind(&c.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("Consumable row", e))?;
     }
 
     Ok(())

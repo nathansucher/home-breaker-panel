@@ -15,7 +15,7 @@ use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY,
     STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post, put};
@@ -38,8 +38,11 @@ pub struct AppState {
     pub pool: SqlitePool,
     pub config: Config,
     pub rate_limiter: Arc<RateLimiter>,
+    pub share_rate_limiter: Arc<RateLimiter>,
     pub hash_semaphore: Arc<Semaphore>,
     pub backup_lock: Arc<Mutex<()>>,
+    pub digest_lock: Arc<Mutex<()>>,
+    pub http_client: reqwest::Client,
 }
 
 impl AppState {
@@ -53,18 +56,60 @@ impl AppState {
         max_attempts: usize,
         window: Duration,
     ) -> Self {
+        let http_client = reqwest::Client::builder()
+            .dns_resolver(Arc::new(crate::domain::notifications::SafeDnsResolver))
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(10))
+            .user_agent(concat!("home-ops/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+
         Self {
             pool,
             config,
             rate_limiter: Arc::new(RateLimiter::new(max_attempts, window)),
+            share_rate_limiter: Arc::new(RateLimiter::new(60, Duration::from_secs(60))),
             hash_semaphore: Arc::new(Semaphore::new(4)),
             backup_lock: Arc::new(Mutex::new(())),
+            digest_lock: Arc::new(Mutex::new(())),
+            http_client,
         }
     }
 }
 
 async fn require_auth_middleware(_session: AuthSession, req: Request, next: Next) -> Response {
     next.run(req).await
+}
+
+async fn require_member_write_middleware(
+    session: AuthSession,
+    req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    if !matches!(session.role.as_str(), "admin" | "member")
+        && !matches!(
+            *req.method(),
+            Method::GET | Method::HEAD | Method::OPTIONS
+        )
+    {
+        return Err(AppError::Forbidden(
+            "Viewer accounts have read-only access".to_string(),
+        ));
+    }
+    Ok(next.run(req).await)
+}
+
+async fn require_admin_middleware(
+    session: AuthSession,
+    req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    if session.role != "admin" {
+        return Err(AppError::Forbidden(
+            "Administrator access required".to_string(),
+        ));
+    }
+    Ok(next.run(req).await)
 }
 
 async fn security_headers_middleware(
@@ -139,11 +184,20 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(routes::health::health))
         .route("/auth/status", get(routes::auth::status))
         .route("/auth/logout", post(routes::auth::logout))
+        .route("/public/share/{token}", get(routes::shares::get_public_share))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(RequestBodyLimitLayer::new(64 * 1024));
+
+    let protected_self_auth = Router::new()
+        .route("/auth/password", post(routes::auth::change_password))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_auth_middleware,
+        ))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(RequestBodyLimitLayer::new(64 * 1024));
 
     let protected_standard = Router::new()
-        .route("/auth/password", post(routes::auth::change_password))
         .route(
             "/panels",
             get(routes::panels::list).post(routes::panels::create),
@@ -321,8 +375,21 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::system_pins::get_emergency_sheet),
         )
         .route("/timeline", get(routes::system_pins::get_timeline))
+        .route("/analytics/spend", get(routes::overview::get_spend_analytics))
+        .route(
+            "/consumables",
+            get(routes::consumables::list_consumables).post(routes::consumables::create_consumable),
+        )
+        .route(
+            "/consumables/{id}",
+            put(routes::consumables::update_consumable)
+                .delete(routes::consumables::delete_consumable),
+        )
+        .route(
+            "/consumables/{id}/adjust",
+            post(routes::consumables::adjust_consumable),
+        )
         .route("/search", get(routes::search::search))
-        .route("/backup/export", get(routes::backup::export))
         .route(
             "/upgrades",
             get(routes::upgrades::list).post(routes::upgrades::create),
@@ -364,7 +431,49 @@ pub fn build_router(state: AppState) -> Router {
         .route("/uploads/{filename}", get(routes::uploads::serve))
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            require_auth_middleware,
+            require_member_write_middleware,
+        ))
+        .layer(DefaultBodyLimit::max(1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(1024 * 1024));
+
+    let protected_admin = Router::new()
+        .route("/backup/export", get(routes::backup::export))
+        .route(
+            "/users",
+            get(routes::users::list_users).post(routes::users::create_user),
+        )
+        .route(
+            "/users/{id}",
+            put(routes::users::update_user).delete(routes::users::delete_user),
+        )
+        .route(
+            "/notifications/channels",
+            get(routes::notifications::list_channels).post(routes::notifications::create_channel),
+        )
+        .route(
+            "/notifications/channels/{id}",
+            put(routes::notifications::update_channel)
+                .delete(routes::notifications::delete_channel),
+        )
+        .route(
+            "/notifications/channels/{id}/test",
+            post(routes::notifications::test_channel),
+        )
+        .route(
+            "/notifications/run-digest",
+            post(routes::notifications::run_digest_now),
+        )
+        .route(
+            "/share-links",
+            get(routes::shares::list_share_links).post(routes::shares::create_share_link),
+        )
+        .route(
+            "/share-links/{id}",
+            axum::routing::delete(routes::shares::delete_share_link),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_admin_middleware,
         ))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(RequestBodyLimitLayer::new(1024 * 1024));
@@ -394,7 +503,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            require_auth_middleware,
+            require_member_write_middleware,
         ))
         .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
         .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024));
@@ -403,7 +512,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/backup/import", post(routes::backup::import))
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            require_auth_middleware,
+            require_admin_middleware,
         ))
         .layer(DefaultBodyLimit::max(50 * 1024 * 1024))
         .layer(RequestBodyLimitLayer::new(50 * 1024 * 1024));
@@ -411,7 +520,9 @@ pub fn build_router(state: AppState) -> Router {
     let api_router = Router::new()
         .merge(public_auth_write)
         .merge(public_routes)
+        .merge(protected_self_auth)
         .merge(protected_standard)
+        .merge(protected_admin)
         .merge(protected_image_uploads)
         .merge(protected_backup_import)
         .fallback(|| async { AppError::NotFound("API endpoint not found".to_string()) })

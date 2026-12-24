@@ -133,8 +133,7 @@ fn escape_ics_text(input: &str) -> String {
         .replace(';', "\\;")
         .replace(',', "\\,")
         .replace("\r\n", "\\n")
-        .replace('\n', "\\n")
-        .replace('\r', "\\n")
+        .replace(['\n', '\r'], "\\n")
 }
 
 pub fn build_ics_calendar(tasks: &[MaintenanceTaskDto], dtstamp_utc: &str) -> String {

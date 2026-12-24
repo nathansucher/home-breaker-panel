@@ -188,6 +188,9 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
               {result.counts.system_pins
                 ? `, ${result.counts.system_pins} system pins`
                 : ''}
+              {result.counts.consumables
+                ? `, ${result.counts.consumables} consumables`
+                : ''}
               , and {result.counts.uploads_restored} images/files.
             </div>
           )}

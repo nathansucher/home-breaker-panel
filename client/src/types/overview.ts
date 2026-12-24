@@ -1,4 +1,5 @@
 import { Asset } from './asset';
+import { Consumable } from './consumable';
 import { MaintenanceTask } from './maintenance';
 import { ProjectSummary } from './project';
 
@@ -37,4 +38,35 @@ export interface OverviewResponse {
     active_upgrade_count: number;
     replace_accessories: OverviewAccessoryAlert[];
   };
+  consumables: {
+    total_count: number;
+    low_stock_count: number;
+    low_stock_items: Consumable[];
+  };
+}
+
+export interface MonthlySpend {
+  month: number;
+  label: string;
+  maintenance_cents: number;
+  project_cents: number;
+  asset_cents: number;
+  total_cents: number;
+}
+
+export interface CategorySpend {
+  category: string;
+  amount_cents: number;
+}
+
+export interface SpendAnalytics {
+  year: string;
+  available_years: string[];
+  total_cents: number;
+  maintenance_cents: number;
+  project_cents: number;
+  asset_cents: number;
+  consumables_inventory_value_cents: number;
+  monthly: MonthlySpend[];
+  by_category: CategorySpend[];
 }

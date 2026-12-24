@@ -119,6 +119,15 @@ export interface SearchSystemPinHit {
   is_emergency_shutoff: boolean;
 }
 
+export interface SearchConsumableHit {
+  id: string;
+  name: string;
+  category: string;
+  part_spec: string;
+  quantity_on_hand: number;
+  reorder_threshold: number;
+}
+
 export interface SearchResponse {
   panels: SearchPanelHit[];
   breakers: SearchBreakerHit[];
@@ -132,6 +141,7 @@ export interface SearchResponse {
   documents: SearchDocumentHit[];
   vendors: SearchVendorHit[];
   system_pins: SearchSystemPinHit[];
+  consumables: SearchConsumableHit[];
 }
 
 export interface BackupImportResponse {
@@ -153,6 +163,7 @@ export interface BackupImportResponse {
     vendors?: number;
     documents?: number;
     system_pins?: number;
+    consumables?: number;
     uploads_restored: number;
   };
 }

@@ -2,6 +2,7 @@ use serde::Serialize;
 use sqlx::FromRow;
 
 use crate::models::asset::AssetDto;
+use crate::models::consumable::ConsumableDto;
 use crate::models::maintenance::MaintenanceTaskDto;
 use crate::models::project::ProjectSummaryDto;
 
@@ -48,10 +49,47 @@ pub struct OverviewAssetsDto {
 }
 
 #[derive(Debug, Serialize)]
+pub struct OverviewConsumablesDto {
+    pub total_count: i64,
+    pub low_stock_count: i64,
+    pub low_stock_items: Vec<ConsumableDto>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct OverviewResponseDto {
     pub today: String,
     pub maintenance: OverviewMaintenanceDto,
     pub projects: OverviewProjectsDto,
     pub assets: OverviewAssetsDto,
     pub electrical: OverviewElectricalDto,
+    pub consumables: OverviewConsumablesDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MonthlySpendDto {
+    pub month: u32,
+    pub label: &'static str,
+    pub maintenance_cents: i64,
+    pub project_cents: i64,
+    pub asset_cents: i64,
+    pub total_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CategorySpendDto {
+    pub category: String,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SpendAnalyticsDto {
+    pub year: String,
+    pub available_years: Vec<String>,
+    pub total_cents: i64,
+    pub maintenance_cents: i64,
+    pub project_cents: i64,
+    pub asset_cents: i64,
+    pub consumables_inventory_value_cents: i64,
+    pub monthly: Vec<MonthlySpendDto>,
+    pub by_category: Vec<CategorySpendDto>,
 }

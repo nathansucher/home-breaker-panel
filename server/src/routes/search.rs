@@ -171,6 +171,16 @@ pub struct SearchSystemPinHit {
     pub is_emergency_shutoff: bool,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchConsumableHit {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub part_spec: String,
+    pub quantity_on_hand: i64,
+    pub reorder_threshold: i64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct SearchResponse {
     pub panels: Vec<SearchPanelHit>,
@@ -185,6 +195,7 @@ pub struct SearchResponse {
     pub documents: Vec<SearchDocumentHit>,
     pub vendors: Vec<SearchVendorHit>,
     pub system_pins: Vec<SearchSystemPinHit>,
+    pub consumables: Vec<SearchConsumableHit>,
 }
 
 #[derive(Debug, FromRow)]
@@ -214,6 +225,7 @@ pub async fn search(
             documents: Vec::new(),
             vendors: Vec::new(),
             system_pins: Vec::new(),
+            consumables: Vec::new(),
         }));
     }
     if trimmed.len() > 200 {
@@ -578,6 +590,27 @@ pub async fn search(
     .fetch_all(&state.pool)
     .await?;
 
+    let consumables = sqlx::query_as::<_, SearchConsumableHit>(
+        r#"
+        SELECT id, name, category, part_spec, quantity_on_hand, reorder_threshold
+        FROM consumables
+        WHERE LOWER(name) LIKE ? ESCAPE '\'
+           OR LOWER(part_spec) LIKE ? ESCAPE '\'
+           OR LOWER(brand) LIKE ? ESCAPE '\'
+           OR LOWER(category) LIKE ? ESCAPE '\'
+           OR LOWER(notes) LIKE ? ESCAPE '\'
+        ORDER BY LOWER(name) ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
     Ok(Json(SearchResponse {
         panels,
         breakers,
@@ -591,5 +624,6 @@ pub async fn search(
         documents,
         vendors,
         system_pins,
+        consumables,
     }))
 }

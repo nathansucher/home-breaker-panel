@@ -1,4 +1,5 @@
 pub mod asset;
+pub mod consumable;
 pub mod document;
 pub mod floor;
 pub mod maintenance;

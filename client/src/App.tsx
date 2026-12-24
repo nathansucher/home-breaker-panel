@@ -3,10 +3,29 @@ import { AuthStatus, getAuthStatus } from './api/auth';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { SetupScreen } from './components/auth/SetupScreen';
 import { AppShell } from './components/layout/AppShell';
+import { PublicShareView } from './components/share/PublicShareView';
+
+function parseShareToken(): string | null {
+  const raw = window.location.hash.replace(/^#/, '');
+  if (!raw.startsWith('share=')) return null;
+  try {
+    const token = decodeURIComponent(raw.slice(6)).trim();
+    return token || null;
+  } catch {
+    return null;
+  }
+}
 
 export function App() {
+  const [shareToken, setShareToken] = useState<string | null>(() => parseShareToken());
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onHash = () => setShareToken(parseShareToken());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -19,8 +38,23 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    refreshStatus();
-  }, [refreshStatus]);
+    if (!shareToken) {
+      refreshStatus();
+    }
+  }, [refreshStatus, shareToken]);
+
+  if (shareToken) {
+    return (
+      <PublicShareView
+        token={shareToken}
+        onExit={() => {
+          setStatus(null);
+          window.location.hash = '';
+          setShareToken(null);
+        }}
+      />
+    );
+  }
 
   if (error) {
     return (
@@ -68,9 +102,17 @@ export function App() {
   return (
     <AppShell
       username={status.username}
+      role={status.role ?? 'viewer'}
       version={status.version}
       onLoggedOut={() =>
-        setStatus({ initialized: true, authenticated: false, username: null, version: null })
+        setStatus({
+          initialized: true,
+          authenticated: false,
+          username: null,
+          role: null,
+          is_owner: false,
+          version: null,
+        })
       }
     />
   );
