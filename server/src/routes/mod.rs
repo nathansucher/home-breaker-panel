@@ -14,6 +14,7 @@ pub mod panels;
 pub mod projects;
 pub mod rooms;
 pub mod search;
+pub mod system_pins;
 pub mod upgrades;
 pub mod uploads;
 pub mod vendors;

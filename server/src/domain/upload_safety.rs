@@ -300,12 +300,22 @@ pub async fn cleanup_upload_if_unreferenced(
     .map(|r| r.count)
     .unwrap_or(1);
 
+    let system_pin_refs = sqlx::query_as::<_, RefCountRow>(
+        "SELECT COUNT(*) AS count FROM system_pins WHERE photo_path = ?",
+    )
+    .bind(safe_name)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.count)
+    .unwrap_or(1);
+
     if panel_refs == 0
         && floor_refs == 0
         && maintenance_refs == 0
         && project_refs == 0
         && asset_refs == 0
         && document_refs == 0
+        && system_pin_refs == 0
     {
         let path = uploads_dir.join(safe_name);
         if let Err(err) = tokio::fs::remove_file(&path).await

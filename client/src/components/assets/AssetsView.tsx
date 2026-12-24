@@ -5,10 +5,12 @@ import {
   FileText,
   Layers,
   Plus,
+  QrCode,
   Search,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { QrLabelModal } from '../ui/QrLabelModal';
 import {
   deleteAsset,
   deleteAssetPhoto,
@@ -64,6 +66,7 @@ export function AssetsView({
   const [showEditor, setShowEditor] = useState(false);
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [showQrLabel, setShowQrLabel] = useState(false);
 
   const today = todayIsoDate();
 
@@ -302,6 +305,14 @@ export function AssetsView({
                 <div className="flex gap-1">
                   <button
                     type="button"
+                    onClick={() => setShowQrLabel(true)}
+                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    title="Printable QR Label"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       setEditingAsset(selected);
                       setShowEditor(true);
@@ -471,6 +482,14 @@ export function AssetsView({
             setShowEditor(false);
             setEditingAsset(null);
           }}
+        />
+      )}
+      {showQrLabel && selected && (
+        <QrLabelModal
+          title={selected.name}
+          subtitle={[selected.manufacturer, selected.model_number].filter(Boolean).join(' ') || undefined}
+          hashPath={`#asset=${selected.id}`}
+          onClose={() => setShowQrLabel(false)}
         />
       )}
     </div>

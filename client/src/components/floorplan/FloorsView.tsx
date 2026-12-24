@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Box,
   Flame,
   Grid,
   Hand,
@@ -13,10 +14,13 @@ import {
   Pencil,
   Pentagon,
   Plus,
+  QrCode,
   Repeat,
   Settings2,
+  ShieldAlert,
   Square,
   Unlock,
+  Wrench,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -27,7 +31,19 @@ import {
   updateFixture,
   updateRoom,
 } from '../../api/floors';
+import { listRoomSpecs } from '../../api/assets';
+import { listSystemPins, updateSystemPin } from '../../api/systemPins';
 import { ApiError } from '../../api/client';
+import { RoomSpec } from '../../types/asset';
+import {
+  PIN_TYPE_META,
+  SYSTEM_LAYER_META,
+  SystemLayer,
+  SystemPin,
+} from '../../types/systemPin';
+import { EmergencySheetModal } from '../overview/EmergencySheetModal';
+import { QrLabelModal } from '../ui/QrLabelModal';
+import { SystemPinEditorModal } from './SystemPinEditorModal';
 import {
   FIXTURE_TYPE_META,
   Fixture,
@@ -38,8 +54,6 @@ import {
   formatAmps,
   isOutletFixtureType,
 } from '../../types/floor';
-import { listRoomSpecs } from '../../api/assets';
-import { RoomSpec } from '../../types/asset';
 import { getUpstreamGfciChain, polygonBounds } from '../../utils/floorGeometry';
 import { FixtureEditorModal } from './FixtureEditorModal';
 import {
@@ -55,20 +69,24 @@ interface FloorsViewProps {
   initialFloorId?: string | null;
   initialSelectedFixtureId?: string | null;
   initialSelectedRoomId?: string | null;
+  initialSelectedSystemPinId?: string | null;
   jumpNonce?: number | null;
   onJumpConsumed?: (nonce: number) => void;
   onOpenPanel?: (panelId: string, breakerId?: string | null) => void;
   onOpenRoomSpecs?: (roomId: string) => void;
+  onOpenAsset?: (assetId: string) => void;
 }
 
 export function FloorsView({
   initialFloorId = null,
   initialSelectedFixtureId = null,
   initialSelectedRoomId = null,
+  initialSelectedSystemPinId = null,
   jumpNonce = null,
   onJumpConsumed,
   onOpenPanel,
   onOpenRoomSpecs,
+  onOpenAsset,
 }: FloorsViewProps) {
   const [floors, setFloors] = useState<FloorSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialFloorId);
@@ -94,6 +112,28 @@ export function FloorsView({
     initialSelectedFixtureId
   );
   const [selectedRoomSpecs, setSelectedRoomSpecs] = useState<RoomSpec[]>([]);
+  const [systemPins, setSystemPins] = useState<SystemPin[]>([]);
+  const [selectedSystemPinId, setSelectedSystemPinId] = useState<string | null>(
+    initialSelectedSystemPinId
+  );
+  const [showElectricalLayer, setShowElectricalLayer] = useState(true);
+  const [visibleLayers, setVisibleLayers] = useState<Record<SystemLayer, boolean>>({
+    plumbing: true,
+    hvac: true,
+    network: true,
+    safety: true,
+  });
+  const [shutoffsOnly, setShutoffsOnly] = useState(false);
+  const [systemPinModal, setSystemPinModal] = useState<{
+    pin: SystemPin | null;
+    pos: { x: number; y: number };
+  } | null>(null);
+  const [showEmergencySheet, setShowEmergencySheet] = useState(false);
+  const [qrTarget, setQrTarget] = useState<{
+    title: string;
+    subtitle?: string;
+    hashPath: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!selectedRoomId) {
@@ -123,6 +163,21 @@ export function FloorsView({
   const refreshSeqRef = useRef(0);
   const didLoadRef = useRef(false);
   const appliedJumpNonceRef = useRef<number | null>(null);
+  const pendingRevealPinIdRef = useRef<string | null>(initialSelectedSystemPinId);
+
+  useEffect(() => {
+    const targetPinId = pendingRevealPinIdRef.current;
+    if (!targetPinId) return;
+    const pin = systemPins.find((p) => p.id === targetPinId);
+    if (!pin) return;
+    pendingRevealPinIdRef.current = null;
+    setVisibleLayers((prev) =>
+      prev[pin.system_layer] ? prev : { ...prev, [pin.system_layer]: true }
+    );
+    if (!pin.is_emergency_shutoff) {
+      setShutoffsOnly(false);
+    }
+  }, [systemPins]);
 
   const refreshAll = useCallback(async (preferId?: string | null) => {
     const seq = ++refreshSeqRef.current;
@@ -139,11 +194,16 @@ export function FloorsView({
       setSelectedId(targetId);
 
       if (targetId) {
-        const d = await getFloor(targetId);
+        const [d, sp] = await Promise.all([
+          getFloor(targetId),
+          listSystemPins({ floor_id: targetId }).catch(() => [] as SystemPin[]),
+        ]);
         if (seq !== refreshSeqRef.current) return;
         setDetail(d);
+        setSystemPins(sp);
       } else {
         setDetail(null);
+        setSystemPins([]);
       }
     } catch (err) {
       if (seq === refreshSeqRef.current) {
@@ -164,6 +224,8 @@ export function FloorsView({
       refreshAll(initialFloorId);
       setSelectedRoomId(initialSelectedRoomId);
       setSelectedFixtureId(initialSelectedFixtureId);
+      setSelectedSystemPinId(initialSelectedSystemPinId);
+      pendingRevealPinIdRef.current = initialSelectedSystemPinId;
       onJumpConsumed?.(jumpNonce);
       return;
     }
@@ -173,12 +235,15 @@ export function FloorsView({
       refreshAll(initialFloorId);
       setSelectedRoomId(initialSelectedRoomId);
       setSelectedFixtureId(initialSelectedFixtureId);
+      setSelectedSystemPinId(initialSelectedSystemPinId);
+      pendingRevealPinIdRef.current = initialSelectedSystemPinId;
     }
   }, [
     refreshAll,
     initialFloorId,
     initialSelectedFixtureId,
     initialSelectedRoomId,
+    initialSelectedSystemPinId,
     jumpNonce,
     onJumpConsumed,
   ]);
@@ -188,10 +253,15 @@ export function FloorsView({
     setSelectedId(id);
     setSelectedRoomId(null);
     setSelectedFixtureId(null);
+    setSelectedSystemPinId(null);
     try {
-      const d = await getFloor(id);
+      const [d, sp] = await Promise.all([
+        getFloor(id),
+        listSystemPins({ floor_id: id }).catch(() => [] as SystemPin[]),
+      ]);
       if (seq !== refreshSeqRef.current) return;
       setDetail(d);
+      setSystemPins(sp);
     } catch (err) {
       if (seq === refreshSeqRef.current) {
         setError(err instanceof ApiError ? err.message : 'Failed to load floor.');
@@ -220,6 +290,7 @@ export function FloorsView({
       }
       await refreshAll(detail.id);
       setSelectedFixtureId(null);
+      setSelectedSystemPinId(null);
       setSelectedRoomId(created.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to create room.');
@@ -243,6 +314,7 @@ export function FloorsView({
       }
       await refreshAll(detail.id);
       setSelectedFixtureId(null);
+      setSelectedSystemPinId(null);
       setSelectedRoomId(created.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to create polygon room.');
@@ -289,6 +361,33 @@ export function FloorsView({
       setError(err instanceof ApiError ? err.message : 'Failed to move fixture.');
     }
   }
+
+  async function handleMoveSystemPin(pin: SystemPin, x: number, y: number) {
+    if (!detail) return;
+    try {
+      await updateSystemPin(pin.id, {
+        room_id: pin.room_id,
+        asset_id: pin.asset_id,
+        system_layer: pin.system_layer,
+        pin_type: pin.pin_type,
+        name: pin.name,
+        x,
+        y,
+        is_emergency_shutoff: pin.is_emergency_shutoff,
+        notes: pin.notes,
+        auto_resolve_room: true,
+      });
+      await refreshAll(detail.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to move system pin.');
+    }
+  }
+
+  const visibleSystemPins = systemPins.filter(
+    (p) => visibleLayers[p.system_layer] && (!shutoffsOnly || p.is_emergency_shutoff)
+  );
+  const selectedSystemPin =
+    systemPins.find((p) => p.id === selectedSystemPinId) ?? null;
 
   const selectedFixture =
     detail?.fixtures.find((f) => f.id === selectedFixtureId) ?? null;
@@ -354,14 +453,24 @@ export function FloorsView({
         </div>
 
         {detail && (
-          <button
-            type="button"
-            onClick={() => setShowFloorModal('edit')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-            Floor Settings / Image
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowEmergencySheet(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-500/20 dark:text-red-300"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              Emergency Sheet
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFloorModal('edit')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              Floor Settings / Image
+            </button>
+          </div>
         )}
       </div>
 
@@ -399,6 +508,7 @@ export function FloorsView({
                   { mode: 'draw_room', label: 'Draw Room', icon: Square },
                   { mode: 'draw_polygon', label: 'L/Poly Room', icon: Pentagon },
                   { mode: 'place_pin', label: 'Place Pin', icon: MapPin },
+                  { mode: 'place_system_pin', label: 'System Pin', icon: Wrench },
                 ] as const
               ).map((tool) => {
                 const Icon = tool.icon;
@@ -587,6 +697,56 @@ export function FloorsView({
             </div>
           </div>
 
+          {/* Layer Filter Bar */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="mr-1 font-semibold uppercase tracking-wide text-slate-500">
+              Layers:
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowElectricalLayer((v) => !v)}
+              className={`rounded-full px-2.5 py-1 font-medium transition ${
+                showElectricalLayer
+                  ? 'bg-amber-500/20 text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300'
+                  : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+              }`}
+            >
+              Electrical ({detail.fixtures.length})
+            </button>
+            {(['plumbing', 'hvac', 'network', 'safety'] as SystemLayer[]).map((layer) => {
+              const active = visibleLayers[layer];
+              const count = systemPins.filter((p) => p.system_layer === layer).length;
+              const meta = SYSTEM_LAYER_META[layer];
+              return (
+                <button
+                  key={layer}
+                  type="button"
+                  onClick={() =>
+                    setVisibleLayers((prev) => ({ ...prev, [layer]: !prev[layer] }))
+                  }
+                  className={`rounded-full px-2.5 py-1 font-medium transition ${
+                    active
+                      ? `${meta.bgClass} ${meta.textClass} ring-1 ring-current/30`
+                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {meta.label} ({count})
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setShutoffsOnly((v) => !v)}
+              className={`ml-auto rounded-full px-2.5 py-1 font-medium transition ${
+                shutoffsOnly
+                  ? 'bg-red-600 text-white'
+                  : 'border border-red-500/30 text-red-600 hover:bg-red-500/10 dark:text-red-400'
+              }`}
+            >
+              Shutoffs Only
+            </button>
+          </div>
+
           <FloorCanvas
             floor={detail}
             toolMode={toolMode}
@@ -600,12 +760,34 @@ export function FloorsView({
             onZoomChange={setZoom}
             selectedRoomId={selectedRoomId}
             selectedFixtureId={selectedFixtureId}
-            onSelectRoom={(r) => setSelectedRoomId(r?.id ?? null)}
+            systemPins={visibleSystemPins}
+            showElectricalLayer={showElectricalLayer}
+            selectedSystemPinId={selectedSystemPinId}
+            onSelectRoom={(r) => {
+              setSelectedRoomId(r?.id ?? null);
+              if (r) setSelectedSystemPinId(null);
+            }}
             onEditRoom={setEditingRoom}
-            onSelectFixture={(f) => setSelectedFixtureId(f?.id ?? null)}
+            onSelectFixture={(f) => {
+              setSelectedFixtureId(f?.id ?? null);
+              if (f) setSelectedSystemPinId(null);
+            }}
             onEditFixture={(f) =>
               setFixtureModal({ fixture: f, pos: { x: f.x, y: f.y } })
             }
+            onSelectSystemPin={(p) => {
+              setSelectedSystemPinId(p?.id ?? null);
+              if (p) {
+                setSelectedFixtureId(null);
+                setSelectedRoomId(null);
+              }
+            }}
+            onEditSystemPin={(p) => setSystemPinModal({ pin: p, pos: { x: p.x, y: p.y } })}
+            onPlaceSystemPin={(x, y) => {
+              if (!stickyTool) setToolMode('select');
+              setSystemPinModal({ pin: null, pos: { x, y } });
+            }}
+            onMoveSystemPin={handleMoveSystemPin}
             onCreateRectRoom={handleCreateRectRoom}
             onCreatePolygonRoom={handleCreatePolygonRoom}
             onMoveResizeRoom={handleMoveResizeRoom}
@@ -712,7 +894,7 @@ export function FloorsView({
             </div>
           )}
 
-          {selectedRoom && !selectedFixture && (
+          {selectedRoom && !selectedFixture && !selectedSystemPin && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div>
                 <div className="text-sm font-semibold">{selectedRoom.name}</div>
@@ -765,7 +947,80 @@ export function FloorsView({
             </div>
           )}
 
-          {!selectedFixture && !selectedRoom && (
+          {selectedSystemPin && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-start gap-3">
+                {selectedSystemPin.photo_path && (
+                  <img
+                    src={`/api/uploads/${encodeURIComponent(selectedSystemPin.photo_path)}`}
+                    alt={selectedSystemPin.name}
+                    className="h-12 w-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+                  />
+                )}
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold">{selectedSystemPin.name}</span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${SYSTEM_LAYER_META[selectedSystemPin.system_layer].bgClass} ${SYSTEM_LAYER_META[selectedSystemPin.system_layer].textClass}`}
+                    >
+                      {SYSTEM_LAYER_META[selectedSystemPin.system_layer].label} ·{' '}
+                      {PIN_TYPE_META[selectedSystemPin.pin_type].label}
+                    </span>
+                    {selectedSystemPin.is_emergency_shutoff && (
+                      <span className="rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                        EMERGENCY SHUTOFF
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-400">
+                    {selectedSystemPin.room_name && <span>Room: {selectedSystemPin.room_name}</span>}
+                    {selectedSystemPin.notes && <span>{selectedSystemPin.notes}</span>}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedSystemPin.asset_id && onOpenAsset && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAsset(selectedSystemPin.asset_id!)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                  >
+                    <Box className="h-3.5 w-3.5 text-amber-500" />
+                    {selectedSystemPin.asset_name ?? 'Asset'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQrTarget({
+                      title: selectedSystemPin.name,
+                      subtitle: `${selectedSystemPin.floor_name}${selectedSystemPin.room_name ? ` · ${selectedSystemPin.room_name}` : ''}`,
+                      hashPath: `#pin=${selectedSystemPin.id}`,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  QR Label
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSystemPinModal({
+                      pin: selectedSystemPin,
+                      pos: { x: selectedSystemPin.x, y: selectedSystemPin.y },
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Pin
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!selectedFixture && !selectedRoom && !selectedSystemPin && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white/85 px-3.5 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
               <span>
                 {toolMode === 'pan'
@@ -776,7 +1031,9 @@ export function FloorsView({
                       ? 'L/Poly Room: click points to outline a room, then click start, double-click, or press Finish (Esc to cancel).'
                       : toolMode === 'place_pin'
                         ? 'Place Pin: click anywhere on the canvas to add a fixture.'
-                        : 'Tip: Click any room or fixture pin to inspect and edit, or double-click to open its editor. Hold Space + Drag to pan, Ctrl/Cmd + Scroll to zoom.'}
+                        : toolMode === 'place_system_pin'
+                          ? 'System Pin: click anywhere on the canvas to add a plumbing, HVAC/gas, network, or safety marker.'
+                          : 'Tip: Click any room or fixture pin to inspect and edit, or double-click to open its editor. Hold Space + Drag to pan, Ctrl/Cmd + Scroll to zoom.'}
               </span>
               {stickyTool && (
                 <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
@@ -857,6 +1114,43 @@ export function FloorsView({
             refreshAll(detail.id);
           }}
           onClose={() => setFixtureModal(null)}
+        />
+      )}
+
+      {systemPinModal && detail && (
+        <SystemPinEditorModal
+          floorId={detail.id}
+          rooms={detail.rooms}
+          pin={systemPinModal.pin}
+          defaultPos={systemPinModal.pos}
+          onSaved={(saved) => {
+            setSystemPinModal(null);
+            setSelectedSystemPinId(saved.id);
+            void refreshAll(detail.id);
+          }}
+          onPhotoChanged={(updated) => {
+            setSystemPins((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+            setSystemPinModal((prev) => (prev ? { ...prev, pin: updated } : null));
+          }}
+          onDeleted={() => {
+            setSystemPinModal(null);
+            setSelectedSystemPinId(null);
+            void refreshAll(detail.id);
+          }}
+          onClose={() => setSystemPinModal(null)}
+        />
+      )}
+
+      {showEmergencySheet && (
+        <EmergencySheetModal onClose={() => setShowEmergencySheet(false)} />
+      )}
+
+      {qrTarget && (
+        <QrLabelModal
+          title={qrTarget.title}
+          subtitle={qrTarget.subtitle}
+          hashPath={qrTarget.hashPath}
+          onClose={() => setQrTarget(null)}
         />
       )}
     </div>

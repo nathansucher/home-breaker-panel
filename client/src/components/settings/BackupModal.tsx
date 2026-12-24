@@ -185,6 +185,9 @@ export function BackupModal({ onRestored, onClose }: BackupModalProps) {
               {result.counts.assets ? `, ${result.counts.assets} assets` : ''}
               {result.counts.documents ? `, ${result.counts.documents} documents` : ''}
               {result.counts.vendors ? `, ${result.counts.vendors} vendors` : ''}
+              {result.counts.system_pins
+                ? `, ${result.counts.system_pins} system pins`
+                : ''}
               , and {result.counts.uploads_restored} images/files.
             </div>
           )}

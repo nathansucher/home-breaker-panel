@@ -13,6 +13,7 @@ import {
   SearchResponse,
   SearchRoomHit,
   SearchRoomSpecHit,
+  SearchSystemPinHit,
   SearchVendorHit,
   searchAll,
 } from '../../api/searchAndBackup';
@@ -28,6 +29,7 @@ interface SearchPaletteProps {
     fixtureId?: string | null,
     roomId?: string | null
   ) => void;
+  onSelectSystemPin: (floorId: string, pinId: string) => void;
   onSelectMaintenance: (taskId: string) => void;
   onSelectProject: (projectId: string) => void;
   onSelectAsset: (assetId: string) => void;
@@ -44,6 +46,7 @@ type FlatSearchItem =
   | { kind: 'room_spec'; hit: SearchRoomSpecHit }
   | { kind: 'document'; hit: SearchDocumentHit }
   | { kind: 'vendor'; hit: SearchVendorHit }
+  | { kind: 'system_pin'; hit: SearchSystemPinHit }
   | { kind: 'breaker'; hit: SearchBreakerHit }
   | { kind: 'fixture'; hit: SearchFixtureHit }
   | { kind: 'room'; hit: SearchRoomHit }
@@ -53,6 +56,7 @@ type FlatSearchItem =
 export function SearchPalette({
   onSelectPanel,
   onSelectFloor,
+  onSelectSystemPin,
   onSelectMaintenance,
   onSelectProject,
   onSelectAsset,
@@ -105,6 +109,7 @@ export function SearchPalette({
     for (const hit of results.room_specs ?? []) items.push({ kind: 'room_spec', hit });
     for (const hit of results.documents ?? []) items.push({ kind: 'document', hit });
     for (const hit of results.vendors ?? []) items.push({ kind: 'vendor', hit });
+    for (const hit of results.system_pins ?? []) items.push({ kind: 'system_pin', hit });
     for (const hit of results.breakers) items.push({ kind: 'breaker', hit });
     for (const hit of results.fixtures) items.push({ kind: 'fixture', hit });
     for (const hit of results.rooms) items.push({ kind: 'room', hit });
@@ -142,6 +147,9 @@ export function SearchPalette({
         break;
       case 'vendor':
         onSelectVendors();
+        break;
+      case 'system_pin':
+        onSelectSystemPin(item.hit.floor_id, item.hit.id);
         break;
       case 'breaker':
         onSelectPanel(item.hit.panel_id, item.hit.id, null);
@@ -188,7 +196,8 @@ export function SearchPalette({
   const specOffset = assetOffset + (results ? (results.assets?.length ?? 0) : 0);
   const docOffset = specOffset + (results ? (results.room_specs?.length ?? 0) : 0);
   const vendorOffset = docOffset + (results ? (results.documents?.length ?? 0) : 0);
-  const breakerOffset = vendorOffset + (results ? (results.vendors?.length ?? 0) : 0);
+  const pinOffset = vendorOffset + (results ? (results.vendors?.length ?? 0) : 0);
+  const breakerOffset = pinOffset + (results ? (results.system_pins?.length ?? 0) : 0);
   const fixtureOffset = breakerOffset + (results ? results.breakers.length : 0);
   const roomOffset = fixtureOffset + (results ? results.fixtures.length : 0);
   const panelOffset = roomOffset + (results ? results.rooms.length : 0);
@@ -496,6 +505,51 @@ export function SearchPalette({
                         {v.phone ? ` · ${v.phone}` : ''}
                       </span>
                     </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {results && (results.system_pins?.length ?? 0) > 0 && (
+            <div>
+              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                System Pins &amp; Shutoffs
+              </div>
+              {results.system_pins.map((sp, i) => {
+                const idx = pinOffset + i;
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={sp.id}
+                    id={`search-hit-${idx}`}
+                    ref={(el) => {
+                      itemRefs.current[idx] = el;
+                    }}
+                    role="option"
+                    aria-selected={isActive}
+                    type="button"
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => activateItem({ kind: 'system_pin', hit: sp })}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs ${
+                      isActive
+                        ? 'bg-amber-500/15 ring-1 ring-amber-500/50'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <MapPin className="h-3.5 w-3.5 text-red-500" />
+                      <span className="font-semibold">{sp.name}</span>
+                      <span className="text-slate-600 dark:text-slate-400">
+                        {sp.system_layer} · {sp.floor_name}
+                        {sp.room_name ? ` · ${sp.room_name}` : ''}
+                      </span>
+                    </div>
+                    {sp.is_emergency_shutoff && (
+                      <span className="rounded bg-red-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                        SHUTOFF
+                      </span>
+                    )}
                   </button>
                 );
               })}

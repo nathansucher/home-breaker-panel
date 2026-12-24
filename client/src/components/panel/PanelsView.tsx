@@ -7,6 +7,7 @@ import {
   Info,
   Plus,
   Printer,
+  QrCode,
   Settings2,
   ShieldAlert,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { BreakerEditorModal } from './BreakerEditorModal';
 import { PanelBoard } from './PanelBoard';
 import { PanelEditorModal } from './PanelEditorModal';
 import { PrintDirectory } from './PrintDirectory';
+import { QrLabelModal } from '../ui/QrLabelModal';
 
 interface PanelsViewProps {
   initialPanelId?: string | null;
@@ -50,6 +52,7 @@ export function PanelsView({
 
   const [generatorOnly, setGeneratorOnly] = useState(false);
   const [showPrintDirectory, setShowPrintDirectory] = useState(false);
+  const [showQrLabel, setShowQrLabel] = useState(false);
   const [showPanelModal, setShowPanelModal] = useState<'create' | 'edit' | null>(null);
   const [breakerModalState, setBreakerModalState] = useState<{
     breaker: Breaker | null;
@@ -78,12 +81,27 @@ export function PanelsView({
         setError(null);
         const list = await listPanels(targetStatus);
         if (seq !== refreshSeqRef.current) return;
-        setPanels(list);
+
+        let activeList = list;
+        if (
+          preferPanelId &&
+          targetStatus === 'active' &&
+          !list.some((p) => p.id === preferPanelId)
+        ) {
+          const archived = await listPanels('archived');
+          if (seq !== refreshSeqRef.current) return;
+          if (archived.some((p) => p.id === preferPanelId)) {
+            setStatusFilter('archived');
+            statusFilterRef.current = 'archived';
+            activeList = archived;
+          }
+        }
+        setPanels(activeList);
 
         const targetId =
-          preferPanelId && list.some((p) => p.id === preferPanelId)
+          preferPanelId && activeList.some((p) => p.id === preferPanelId)
             ? preferPanelId
-            : list[0]?.id ?? null;
+            : activeList[0]?.id ?? null;
 
         selectedIdRef.current = targetId;
         setSelectedId(targetId);
@@ -340,6 +358,15 @@ export function PanelsView({
               Print Directory
             </button>
 
+            <button
+              type="button"
+              onClick={() => setShowQrLabel(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              QR Label
+            </button>
+
             {!isReadOnly && (
               <button
                 type="button"
@@ -576,6 +603,15 @@ export function PanelsView({
         <PrintDirectory
           panel={detail}
           onClose={() => setShowPrintDirectory(false)}
+        />
+      )}
+
+      {showQrLabel && detail && (
+        <QrLabelModal
+          title={detail.name}
+          subtitle={detail.location || (detail.main_amperage ? `${detail.main_amperage}A` : undefined)}
+          hashPath={`#panel=${detail.id}`}
+          onClose={() => setShowQrLabel(false)}
         />
       )}
     </div>

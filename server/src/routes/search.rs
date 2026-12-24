@@ -159,6 +159,18 @@ pub struct SearchVendorHit {
     pub phone: String,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct SearchSystemPinHit {
+    pub id: String,
+    pub floor_id: String,
+    pub floor_name: String,
+    pub room_name: Option<String>,
+    pub system_layer: String,
+    pub pin_type: String,
+    pub name: String,
+    pub is_emergency_shutoff: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct SearchResponse {
     pub panels: Vec<SearchPanelHit>,
@@ -172,6 +184,7 @@ pub struct SearchResponse {
     pub room_specs: Vec<SearchRoomSpecHit>,
     pub documents: Vec<SearchDocumentHit>,
     pub vendors: Vec<SearchVendorHit>,
+    pub system_pins: Vec<SearchSystemPinHit>,
 }
 
 #[derive(Debug, FromRow)]
@@ -200,6 +213,7 @@ pub async fn search(
             room_specs: Vec::new(),
             documents: Vec::new(),
             vendors: Vec::new(),
+            system_pins: Vec::new(),
         }));
     }
     if trimmed.len() > 200 {
@@ -540,6 +554,30 @@ pub async fn search(
     .fetch_all(&state.pool)
     .await?;
 
+    let system_pins = sqlx::query_as::<_, SearchSystemPinHit>(
+        r#"
+        SELECT sp.id, sp.floor_id, fl.name AS floor_name, r.name AS room_name,
+               sp.system_layer, sp.pin_type, sp.name, sp.is_emergency_shutoff
+        FROM system_pins sp
+        JOIN floors fl ON fl.id = sp.floor_id
+        LEFT JOIN rooms r ON r.id = sp.room_id
+        WHERE LOWER(sp.name) LIKE ? ESCAPE '\'
+           OR LOWER(sp.pin_type) LIKE ? ESCAPE '\'
+           OR LOWER(sp.system_layer) LIKE ? ESCAPE '\'
+           OR LOWER(sp.notes) LIKE ? ESCAPE '\'
+           OR LOWER(COALESCE(r.name, '')) LIKE ? ESCAPE '\'
+        ORDER BY fl.level_order ASC, sp.name ASC
+        LIMIT 20
+        "#,
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(&state.pool)
+    .await?;
+
     Ok(Json(SearchResponse {
         panels,
         breakers,
@@ -552,5 +590,6 @@ pub async fn search(
         room_specs,
         documents,
         vendors,
+        system_pins,
     }))
 }

@@ -6,9 +6,13 @@ import {
   CheckCircle2,
   Cpu,
   Hammer,
+  History,
   Plus,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
+import { EmergencySheetModal } from './EmergencySheetModal';
+import { HomeTimelineModal } from './HomeTimelineModal';
 import { getOverview } from '../../api/overview';
 import { ApiError } from '../../api/client';
 import { MaintenanceTask } from '../../types/maintenance';
@@ -21,6 +25,7 @@ interface OverviewViewProps {
   onOpenMaintenance: (taskId?: string | null) => void;
   onOpenProject: (projectId?: string | null) => void;
   onOpenAsset: (assetId?: string | null) => void;
+  onOpenDocuments: () => void;
   onOpenPanel: (panelId: string, accessoryId?: string | null) => void;
   onOpenElectrical: () => void;
 }
@@ -29,6 +34,7 @@ export function OverviewView({
   onOpenMaintenance,
   onOpenProject,
   onOpenAsset,
+  onOpenDocuments,
   onOpenPanel,
   onOpenElectrical,
 }: OverviewViewProps) {
@@ -36,6 +42,8 @@ export function OverviewView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [completingTask, setCompletingTask] = useState<MaintenanceTask | null>(null);
+  const [showEmergency, setShowEmergency] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,6 +89,22 @@ export function OverviewView({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowEmergency(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-500/20 dark:text-red-300"
+          >
+            <ShieldAlert className="h-3.5 w-3.5" />
+            Emergency Sheet
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTimeline(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+          >
+            <History className="h-3.5 w-3.5 text-amber-500" />
+            Timeline
+          </button>
           <button
             type="button"
             onClick={() => onOpenMaintenance(null)}
@@ -352,6 +376,23 @@ export function OverviewView({
             void load();
           }}
           onClose={() => setCompletingTask(null)}
+        />
+      )}
+
+      {showEmergency && (
+        <EmergencySheetModal onClose={() => setShowEmergency(false)} />
+      )}
+
+      {showTimeline && (
+        <HomeTimelineModal
+          onNavigate={(kind, targetId) => {
+            if (kind === 'task') onOpenMaintenance(targetId);
+            else if (kind === 'project') onOpenProject(targetId);
+            else if (kind === 'asset') onOpenAsset(targetId);
+            else if (kind === 'panel') onOpenPanel(targetId, null);
+            else if (kind === 'documents') onOpenDocuments();
+          }}
+          onClose={() => setShowTimeline(false)}
         />
       )}
     </div>

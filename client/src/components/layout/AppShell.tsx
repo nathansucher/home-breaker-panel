@@ -36,6 +36,7 @@ import { UpgradePlanner } from '../upgrades/UpgradePlanner';
 import { SearchPalette } from './SearchPalette';
 
 import { logout } from '../../api/auth';
+import { getSystemPin } from '../../api/systemPins';
 import { getInitialDarkMode, saveTheme } from '../../utils/theme';
 
 type SectionKey = 'overview' | 'maintenance' | 'projects' | 'assets' | 'electrical';
@@ -53,6 +54,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   const [assetTab, setAssetTab] = useState<AssetTabKey>('assets');
   const [electricalTab, setElectricalTab] = useState<ElectricalTabKey>('panels');
   const jumpSeqRef = useRef(0);
+  const hashPinSeqRef = useRef(0);
 
   const [panelJump, setPanelJump] = useState<{
     panelId: string;
@@ -64,6 +66,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     floorId: string;
     fixtureId: string | null;
     roomId?: string | null;
+    systemPinId?: string | null;
     nonce: number;
   } | null>(null);
   const [maintenanceJump, setMaintenanceJump] = useState<{
@@ -105,6 +108,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   }, []);
 
   function handleSelectSection(section: SectionKey) {
+    hashPinSeqRef.current += 1;
     if (section !== activeSection) {
       setPanelJump(null);
       setFloorJump(null);
@@ -117,6 +121,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   }
 
   function handleSelectAssetTab(tab: AssetTabKey) {
+    hashPinSeqRef.current += 1;
     if (tab !== assetTab) {
       setAssetJump(null);
       setSpecRoomJump(null);
@@ -125,6 +130,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   }
 
   function handleSelectElectricalTab(tab: ElectricalTabKey) {
+    hashPinSeqRef.current += 1;
     if (tab !== electricalTab) {
       setPanelJump(null);
       setFloorJump(null);
@@ -137,6 +143,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     breakerId: string | null = null,
     accessoryId: string | null = null
   ) {
+    hashPinSeqRef.current += 1;
     setPanelJump({
       panelId,
       breakerId,
@@ -150,12 +157,15 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   function openFloor(
     floorId: string,
     fixtureId: string | null = null,
-    roomId: string | null = null
+    roomId: string | null = null,
+    systemPinId: string | null = null
   ) {
+    hashPinSeqRef.current += 1;
     setFloorJump({
       floorId,
       fixtureId,
       roomId,
+      systemPinId,
       nonce: ++jumpSeqRef.current,
     });
     setActiveSection('electrical');
@@ -163,6 +173,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   }
 
   function openMaintenance(taskId: string | null = null) {
+    hashPinSeqRef.current += 1;
     if (taskId) {
       setMaintenanceJump({ taskId, nonce: ++jumpSeqRef.current });
     }
@@ -170,6 +181,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   }
 
   function openProject(projectId: string | null = null) {
+    hashPinSeqRef.current += 1;
     if (projectId) {
       setProjectJump({ projectId, nonce: ++jumpSeqRef.current });
     }
@@ -177,6 +189,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   }
 
   function openAsset(assetId: string | null = null) {
+    hashPinSeqRef.current += 1;
     if (assetId) {
       setAssetJump({ assetId, nonce: ++jumpSeqRef.current });
     }
@@ -185,6 +198,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
   }
 
   function openRoomSpecs(roomId: string | null = null) {
+    hashPinSeqRef.current += 1;
     setSpecRoomJump({ roomId, nonce: ++jumpSeqRef.current });
     setActiveSection('assets');
     setAssetTab('specs');
@@ -204,6 +218,46 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
     setDarkMode(next);
     saveTheme(next);
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    function handleHash() {
+      const raw = window.location.hash.replace(/^#/, '');
+      if (!raw) return;
+      const eq = raw.indexOf('=');
+      if (eq <= 0) return;
+      const key = raw.slice(0, eq);
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(raw.slice(eq + 1));
+      } catch {
+        return;
+      }
+      const id = decoded.trim();
+      if (!id) return;
+      if (key === 'panel') openPanel(id);
+      else if (key === 'asset') openAsset(id);
+      else if (key === 'project') openProject(id);
+      else if (key === 'task') openMaintenance(id);
+      else if (key === 'pin') {
+        const seq = ++hashPinSeqRef.current;
+        void getSystemPin(id)
+          .then((pin) => {
+            if (!cancelled && seq === hashPinSeqRef.current) {
+              openFloor(pin.floor_id, null, null, pin.id);
+            }
+          })
+          .catch(() => {});
+      }
+    }
+    handleHash();
+    window.addEventListener('hashchange', handleHash);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hashchange', handleHash);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -408,6 +462,10 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             onOpenMaintenance={openMaintenance}
             onOpenProject={openProject}
             onOpenAsset={openAsset}
+            onOpenDocuments={() => {
+              setActiveSection('assets');
+              setAssetTab('documents');
+            }}
             onOpenPanel={(panelId, accessoryId = null) => openPanel(panelId, null, accessoryId)}
             onOpenElectrical={() => {
               setActiveSection('electrical');
@@ -485,10 +543,12 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
             initialFloorId={floorJump?.floorId ?? null}
             initialSelectedFixtureId={floorJump?.fixtureId ?? null}
             initialSelectedRoomId={floorJump?.roomId ?? null}
+            initialSelectedSystemPinId={floorJump?.systemPinId ?? null}
             jumpNonce={floorJump?.nonce ?? null}
             onJumpConsumed={handleFloorJumpConsumed}
             onOpenPanel={(panelId, breakerId = null) => openPanel(panelId, breakerId, null)}
             onOpenRoomSpecs={(roomId) => openRoomSpecs(roomId)}
+            onOpenAsset={(assetId) => openAsset(assetId)}
           />
         )}
 
@@ -543,6 +603,7 @@ export function AppShell({ username, version, onLoggedOut }: AppShellProps) {
         <SearchPalette
           onSelectPanel={openPanel}
           onSelectFloor={openFloor}
+          onSelectSystemPin={(floorId, pinId) => openFloor(floorId, null, null, pinId)}
           onSelectMaintenance={(taskId) => openMaintenance(taskId)}
           onSelectProject={(projectId) => openProject(projectId)}
           onSelectAsset={(assetId) => openAsset(assetId)}

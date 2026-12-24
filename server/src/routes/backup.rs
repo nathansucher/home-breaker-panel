@@ -30,6 +30,9 @@ use crate::models::project::{
     VALID_EXPENSE_STATUSES, VALID_EXPENSE_TYPES, VALID_PERMIT_STATUSES, VALID_PHOTO_STAGES,
     VALID_PROJECT_CATEGORIES, VALID_PROJECT_STATUSES,
 };
+use crate::models::system_pin::{
+    pin_type_allowed_for_layer, VALID_PIN_TYPES, VALID_SYSTEM_LAYERS,
+};
 use crate::models::vendor::VALID_VENDOR_TRADES;
 use crate::domain::slot_validation::{
     validate_breaker_placement, validate_panel_config, BreakerPlacementInput,
@@ -409,6 +412,24 @@ pub struct BackupDocumentRecord {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct BackupSystemPin {
+    pub id: String,
+    pub floor_id: String,
+    pub room_id: Option<String>,
+    pub asset_id: Option<String>,
+    pub system_layer: String,
+    pub pin_type: String,
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub is_emergency_shutoff: i64,
+    pub photo_path: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupDocument {
     pub schema_version: u32,
@@ -448,6 +469,8 @@ pub struct BackupDocument {
     pub vendors: Vec<BackupVendor>,
     #[serde(default)]
     pub documents: Vec<BackupDocumentRecord>,
+    #[serde(default)]
+    pub system_pins: Vec<BackupSystemPin>,
 }
 
 #[derive(Debug, Serialize)]
@@ -467,6 +490,7 @@ pub struct BackupCounts {
     pub room_specs: usize,
     pub vendors: usize,
     pub documents: usize,
+    pub system_pins: usize,
     pub uploads_restored: usize,
 }
 
@@ -592,6 +616,11 @@ pub async fn export(
         )
         .fetch_all(&mut *tx)
         .await?,
+        system_pins: sqlx::query_as::<_, BackupSystemPin>(
+            "SELECT * FROM system_pins ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await?,
     };
 
     tx.commit().await?;
@@ -658,6 +687,14 @@ pub async fn export(
     }
     for d in &doc.documents {
         if let Ok(safe) = sanitize_filename(&d.file_path)
+            && seen.insert(safe.to_string())
+        {
+            filenames.push(safe.to_string());
+        }
+    }
+    for sp in &doc.system_pins {
+        if let Some(ref photo) = sp.photo_path
+            && let Ok(safe) = sanitize_filename(photo)
             && seen.insert(safe.to_string())
         {
             filenames.push(safe.to_string());
@@ -761,6 +798,11 @@ pub async fn import(
     for d in &doc.documents {
         referenced_names.insert(d.file_path.clone());
     }
+    for sp in &doc.system_pins {
+        if let Some(ref photo) = sp.photo_path {
+            referenced_names.insert(photo.clone());
+        }
+    }
     let filtered_uploads: Vec<(String, Vec<u8>)> = upload_files
         .into_iter()
         .filter(|(fname, _)| referenced_names.contains(fname))
@@ -848,6 +890,7 @@ pub async fn import(
             room_specs: doc.room_specs.len(),
             vendors: doc.vendors.len(),
             documents: doc.documents.len(),
+            system_pins: doc.system_pins.len(),
             uploads_restored: filtered_uploads.len(),
         },
     }))
@@ -1822,6 +1865,73 @@ fn validate_backup_domain(doc: &BackupDocument) -> Result<(), AppError> {
         validate_backup_document_ref(&d.file_path, "document file_path")?;
     }
 
+    // Validate system pins
+    let mut seen_pin_ids: HashSet<&str> = HashSet::new();
+    for sp in &doc.system_pins {
+        validate_backup_id_no_ctrl(&sp.id, "system pin ID")?;
+        if !seen_pin_ids.insert(sp.id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "Duplicate system pin ID '{}' in backup",
+                sp.id
+            )));
+        }
+        if !floor_ids.contains(sp.floor_id.as_str()) {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' references missing floor '{}'",
+                sp.id, sp.floor_id
+            )));
+        }
+        if let Some(ref rid) = sp.room_id {
+            let Some(&r_floor) = room_floors.get(rid.as_str()) else {
+                return Err(AppError::BadRequest(format!(
+                    "System pin '{}' references missing room '{}'",
+                    sp.id, rid
+                )));
+            };
+            if r_floor != sp.floor_id {
+                return Err(AppError::BadRequest(format!(
+                    "System pin '{}' room '{}' does not belong to floor '{}'",
+                    sp.id, rid, sp.floor_id
+                )));
+            }
+        }
+        if let Some(ref aid) = sp.asset_id
+            && !seen_asset_ids.contains(aid.as_str())
+        {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' references missing asset '{}'",
+                sp.id, aid
+            )));
+        }
+        if sp.is_emergency_shutoff != 0 && sp.is_emergency_shutoff != 1 {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' has invalid is_emergency_shutoff flag {}",
+                sp.id, sp.is_emergency_shutoff
+            )));
+        }
+        if sp.name.trim().is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' has an empty name",
+                sp.id
+            )));
+        }
+        validate_max_len(&sp.name, MAX_NAME_LEN, "System pin name")?;
+        validate_max_len(&sp.notes, MAX_NOTES_LEN, "System pin notes")?;
+        validate_enum(&sp.system_layer, VALID_SYSTEM_LAYERS, "system_layer")?;
+        validate_enum(&sp.pin_type, VALID_PIN_TYPES, "pin_type")?;
+        if !pin_type_allowed_for_layer(&sp.system_layer, &sp.pin_type) {
+            return Err(AppError::BadRequest(format!(
+                "System pin '{}' has pin_type '{}' incompatible with layer '{}'",
+                sp.id, sp.pin_type, sp.system_layer
+            )));
+        }
+        validate_finite_coord(sp.x, "System pin x")?;
+        validate_finite_coord(sp.y, "System pin y")?;
+        if let Some(ref photo) = sp.photo_path {
+            validate_backup_image_ref(photo, "system pin photo_path")?;
+        }
+    }
+
     Ok(())
 }
 
@@ -1849,6 +1959,7 @@ async fn apply_backup_inside_tx(
 ) -> Result<(), AppError> {
     // Delete domain tables in reverse dependency order (keep auth_user and auth_sessions)
     for stmt in [
+        "DELETE FROM system_pins",
         "DELETE FROM documents",
         "DELETE FROM vendors",
         "DELETE FROM room_specs",
@@ -2483,6 +2594,35 @@ async fn apply_backup_inside_tx(
         .execute(&mut *conn)
         .await
         .map_err(|e| map_backup_db_err("Document row", e))?;
+    }
+
+    for sp in &doc.system_pins {
+        sqlx::query(
+            r#"
+            INSERT INTO system_pins (
+                id, floor_id, room_id, asset_id, system_layer, pin_type,
+                name, x, y, is_emergency_shutoff, photo_path, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&sp.id)
+        .bind(&sp.floor_id)
+        .bind(&sp.room_id)
+        .bind(&sp.asset_id)
+        .bind(&sp.system_layer)
+        .bind(&sp.pin_type)
+        .bind(&sp.name)
+        .bind(sp.x)
+        .bind(sp.y)
+        .bind(sp.is_emergency_shutoff)
+        .bind(&sp.photo_path)
+        .bind(&sp.notes)
+        .bind(&sp.created_at)
+        .bind(&sp.updated_at)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| map_backup_db_err("System pin row", e))?;
     }
 
     Ok(())

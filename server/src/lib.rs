@@ -301,6 +301,26 @@ pub fn build_router(state: AppState) -> Router {
             "/documents/{id}/download",
             get(routes::documents::download_document),
         )
+        .route("/system-pins", get(routes::system_pins::list_pins))
+        .route(
+            "/floors/{id}/system-pins",
+            post(routes::system_pins::create_pin),
+        )
+        .route(
+            "/system-pins/{id}",
+            get(routes::system_pins::get_pin)
+                .put(routes::system_pins::update_pin)
+                .delete(routes::system_pins::delete_pin),
+        )
+        .route(
+            "/system-pins/{id}/photo",
+            axum::routing::delete(routes::system_pins::delete_photo),
+        )
+        .route(
+            "/emergency-sheet",
+            get(routes::system_pins::get_emergency_sheet),
+        )
+        .route("/timeline", get(routes::system_pins::get_timeline))
         .route("/search", get(routes::search::search))
         .route("/backup/export", get(routes::backup::export))
         .route(
@@ -368,6 +388,10 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::assets::upload_photo),
         )
         .route("/documents", post(routes::documents::upload_document))
+        .route(
+            "/system-pins/{id}/photo",
+            post(routes::system_pins::upload_photo),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             require_auth_middleware,

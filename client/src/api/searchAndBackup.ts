@@ -108,6 +108,17 @@ export interface SearchVendorHit {
   phone: string;
 }
 
+export interface SearchSystemPinHit {
+  id: string;
+  floor_id: string;
+  floor_name: string;
+  room_name: string | null;
+  system_layer: string;
+  pin_type: string;
+  name: string;
+  is_emergency_shutoff: boolean;
+}
+
 export interface SearchResponse {
   panels: SearchPanelHit[];
   breakers: SearchBreakerHit[];
@@ -120,6 +131,7 @@ export interface SearchResponse {
   room_specs: SearchRoomSpecHit[];
   documents: SearchDocumentHit[];
   vendors: SearchVendorHit[];
+  system_pins: SearchSystemPinHit[];
 }
 
 export interface BackupImportResponse {
@@ -140,6 +152,7 @@ export interface BackupImportResponse {
     room_specs?: number;
     vendors?: number;
     documents?: number;
+    system_pins?: number;
     uploads_restored: number;
   };
 }
