@@ -20,9 +20,9 @@ Create a `docker-compose.yml` file (no repo clone required):
 
 ```yaml
 services:
-  home-breaker-panel:
-    image: ghcr.io/nathansucher/home-breaker-panel:latest
-    container_name: home-breaker-panel
+  home-ops:
+    image: ghcr.io/nathansucher/home-ops:latest
+    container_name: home-ops
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
@@ -73,7 +73,7 @@ Then open `http://localhost:8080` (configure your admin login on first visit, or
   ```
 - Reset a local owner or household user password directly against SQLite (reads password from stdin):
   ```bash
-  printf '%s\n' '<new_password>' | docker compose exec -T home-breaker-panel home-breaker-panel reset-password <username> --password-stdin
+  printf '%s\n' '<new_password>' | docker compose exec -T home-ops home-breaker-panel reset-password <username> --password-stdin
   ```
 
 ## Local Development
